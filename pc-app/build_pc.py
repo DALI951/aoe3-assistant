@@ -58,18 +58,42 @@ def build_portable_exe() -> str:
         "--hidden-import",
         "updater",
         "--hidden-import",
+        "diag_logger",
+        "--hidden-import",
+        "native_overlay",
+        "--hidden-import",
+        "pystray",
+        "--hidden-import",
+        "pystray._win32",
+        "--hidden-import",
+        "PIL",
+        "--hidden-import",
+        "PIL.Image",
+        "--hidden-import",
+        "PIL.ImageDraw",
+        "--hidden-import",
+        "PIL.ImageFont",
+        "--hidden-import",
         "tkinter",
         "--hidden-import",
         "tkinter.ttk",
         "--hidden-import",
         "tkinter.messagebox",
+        "--exclude-module",
+        "numpy",
+        "--exclude-module",
+        "pygame",
+        "--exclude-module",
+        "scipy",
+        "--exclude-module",
+        "matplotlib",
     ]
 
     if os.path.exists(version_json):
         args.extend(["--add-data", f"{version_json};."])
 
-    # Include telemetry.py and coach.py if present in pc-app/
-    for mod_name in ("telemetry", "coach"):
+    # Include core modules in pc-app/
+    for mod_name in ("telemetry", "coach", "diag_logger", "native_overlay"):
         mod_file = os.path.join(PC_APP_DIR, f"{mod_name}.py")
         if os.path.exists(mod_file):
             print(f"[build_pc] Bundling {mod_name}.py into AoE3Assistant.exe")
