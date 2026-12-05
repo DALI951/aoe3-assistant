@@ -51,6 +51,7 @@ CONFIG_FILE_PATH = os.path.join(APP_DATA_DIR, "config.json")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "rate_unit": "sec",           # "sec" (+12.4/s) or "min" (+744/m)
+    "theme": "classic_gold",      # "classic_gold" | "classic_ivory" | "de_sage"
     "overlay_enabled": True,      # native in-game parentheses overlay on/off (F12)
     "show_xp_rate": True,         # tiny XP rate beside Home City green XP bar
     "show_floating_bar": False,   # optional classic draggable mini bar
@@ -337,6 +338,8 @@ def load_config() -> Dict[str, Any]:
     # Sanitize
     if cfg.get("rate_unit") not in ("sec", "min"):
         cfg["rate_unit"] = "sec"
+    if cfg.get("theme") not in ("classic_gold", "classic_ivory", "de_sage"):
+        cfg["theme"] = "classic_gold"
     if cfg.get("ui_mode") not in ("auto", "min", "max"):
         cfg["ui_mode"] = "auto"
     if cfg.get("villager_tasks_mode") not in ("auto", "on", "off"):

@@ -1497,6 +1497,7 @@ class TelemetryReader:
             "access_denied_admin": False,
             "last_error": "",
             "process_name": self.exe_name,
+            "exe_path": self.exe_path,
             "pid": self.pid or 0,
             "local_player_id": local_pid,
             "player_name": player_name,

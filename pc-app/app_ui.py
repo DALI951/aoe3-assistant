@@ -1,6 +1,6 @@
 """
-AoE3 Assistant — System Tray Companion, Native DE-Style Overlay & Optional Mini-Bar
-(pc-app/app_ui.py) - v2.0.0
+AoE3 Assistant — System Tray Companion, Native AoE3-Themed Overlay & Optional Mini-Bar
+(pc-app/app_ui.py) - v2.0.1
 
 Features:
 - Silent Windows System Tray App (sits cleanly near NVIDIA / Lively in the taskbar corner;
@@ -58,7 +58,7 @@ def _enable_dpi_awareness() -> None:
 
 _enable_dpi_awareness()
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 APP_NAME = "AoE3 Assistant"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 REG_RUN_VALUE = "AoE3Assistant"
@@ -210,16 +210,16 @@ class AoE3AssistantApp:
     - Provides optional classic draggable floating mini-bar (off by default; toggle from tray).
     """
 
-    BG_MAIN = "#120c08"
-    BG_CARD = "#1e140d"
-    BORDER_GOLD = "#a67c3b"
-    GOLD_BRIGHT = "#f5d076"
-    TEXT_MAIN = "#f5efe6"
-    TEXT_MUTED = "#a89d8e"
-    GREEN = "#8af098"
-    CYAN = "#7de0ff"
-    AMBER = "#e8ce94"
-    RED = "#f87171"
+    BG_MAIN = "#140b06"
+    BG_CARD = "#1f130a"
+    BORDER_GOLD = "#9c7542"
+    GOLD_BRIGHT = "#eedca8"
+    TEXT_MAIN = "#ebe5d8"
+    TEXT_MUTED = "#94866d"
+    GREEN = "#c4df9b"
+    PARCHMENT_XP = "#efe3c2"
+    AMBER = "#c2ae82"
+    RED = "#c96a5b"
 
     def __init__(self, root: tk.Tk, force_show_floating: bool = False):
         self.root = root
@@ -337,16 +337,16 @@ class AoE3AssistantApp:
         self.fb_vals: Dict[str, tk.Label] = {}
         self.fb_tots: Dict[str, tk.Label] = {}
         for rk, lbl_txt, col in (
-            ("food", "FOOD", "#fca5a5"),
-            ("wood", "WOOD", "#fdba74"),
-            ("coin", "COIN", "#fde047"),
-            ("xp", "XP", self.CYAN),
+            ("food", "FOOD", self.GOLD_BRIGHT),
+            ("wood", "WOOD", self.GOLD_BRIGHT),
+            ("coin", "COIN", "#f0ce86"),
+            ("xp", "XP", self.PARCHMENT_XP),
         ):
-            card = tk.Frame(row, bg=self.BG_CARD, padx=6, pady=3, cursor="hand2")
+            card = tk.Frame(row, bg=self.BG_CARD, highlightbackground="#6b4521", highlightthickness=1, padx=6, pady=3, cursor="hand2")
             card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=2)
             l1 = tk.Label(card, text=lbl_txt, bg=self.BG_CARD, fg=self.TEXT_MUTED, font=("Segoe UI", 7, "bold"), cursor="hand2")
             l1.pack()
-            lv = tk.Label(card, text="(+0/s)", bg=self.BG_CARD, fg=col, font=("Georgia", 11, "bold"), cursor="hand2")
+            lv = tk.Label(card, text="(+0/s)", bg=self.BG_CARD, fg=col, font=("Cambria", 11, "bold"), cursor="hand2")
             lv.pack()
             lt = tk.Label(card, text="0", bg=self.BG_CARD, fg=self.TEXT_MAIN, font=("Segoe UI", 8), cursor="hand2")
             lt.pack()
@@ -358,6 +358,7 @@ class AoE3AssistantApp:
         self.fb_foot = tk.Label(c, text="Game not running — waiting for AoE3 match (click any rate to toggle /s ↔ /m)", bg=self.BG_MAIN, fg=self.TEXT_MUTED, font=("Segoe UI", 7), anchor="w")
         self.fb_foot.pack(fill=tk.X, pady=(3, 0))
         self._bind_drag(self.fb_foot)
+        self._apply_floating_bar_theme()
 
     def _bind_drag(self, w: tk.Widget) -> None:
         w.bind("<ButtonPress-1>", lambda e: setattr(self, "_drag_x", e.x_root - self.root.winfo_x()) or setattr(self, "_drag_y", e.y_root - self.root.winfo_y()))
@@ -369,11 +370,11 @@ class AoE3AssistantApp:
             return None
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        d.rounded_rectangle([(4, 4), (60, 60)], radius=12, fill=(24, 15, 10, 255), outline=(232, 184, 76, 255), width=4)
-        # Clean sword + emerald rate bar
-        d.rectangle([(30, 13), (34, 43)], fill=(248, 208, 102, 255))
-        d.rectangle([(21, 22), (43, 26)], fill=(248, 208, 102, 255))
-        d.rounded_rectangle([(15, 48), (49, 53)], radius=2, fill=(138, 240, 152, 255))
+        d.rounded_rectangle([(4, 4), (60, 60)], radius=12, fill=(20, 11, 6, 255), outline=(156, 117, 66, 255), width=4)
+        # Clean antique sword + parchment-gold rate bar matching AoE3 HUD
+        d.rectangle([(30, 13), (34, 43)], fill=(238, 220, 168, 255))
+        d.rectangle([(21, 22), (43, 26)], fill=(238, 220, 168, 255))
+        d.rounded_rectangle([(15, 48), (49, 53)], radius=2, fill=(240, 206, 134, 255))
         return img
 
     def _init_tray_icon(self) -> None:
@@ -387,6 +388,11 @@ class AoE3AssistantApp:
         def _set_unit(u: str):
             def _h(_icon, _item):
                 self.set_rate_unit(u)
+            return _h
+
+        def _set_theme(t: str):
+            def _h(_icon, _item):
+                self.set_theme(t)
             return _h
 
         def _set_ui_mode(m: str):
@@ -430,6 +436,14 @@ class AoE3AssistantApp:
                 pystray.Menu(
                     pystray.MenuItem("Per Second  (+12.4/s)", _set_unit("sec"), checked=lambda _it: self.config.get("rate_unit") == "sec", radio=True),
                     pystray.MenuItem("Per Minute  (+744/m)", _set_unit("min"), checked=lambda _it: self.config.get("rate_unit") == "min", radio=True),
+                ),
+            ),
+            pystray.MenuItem(
+                "Theme",
+                pystray.Menu(
+                    pystray.MenuItem("AoE3 Classic Gold (Default)", _set_theme("classic_gold"), checked=lambda _it: self.config.get("theme", "classic_gold") == "classic_gold", radio=True),
+                    pystray.MenuItem("AoE3 Classic Ivory", _set_theme("classic_ivory"), checked=lambda _it: self.config.get("theme") == "classic_ivory", radio=True),
+                    pystray.MenuItem("Muted DE Sage", _set_theme("de_sage"), checked=lambda _it: self.config.get("theme") == "de_sage", radio=True),
                 ),
             ),
             pystray.MenuItem(
@@ -496,6 +510,34 @@ class AoE3AssistantApp:
                 self.tray_icon.update_menu()
             except Exception:
                 pass
+
+    def set_theme(self, theme_name: str) -> None:
+        if theme_name not in native_overlay.THEMES:
+            return
+        self.config["theme"] = theme_name
+        diag_logger.save_config(self.config)
+        self._sync_overlay()
+        self.root.after(0, self._apply_floating_bar_theme)
+        diag_logger.record_event("ui", f"Overlay theme switched to '{theme_name}'")
+        if self.tray_icon:
+            try:
+                self.tray_icon.update_menu()
+            except Exception:
+                pass
+
+    def _apply_floating_bar_theme(self) -> None:
+        try:
+            t = native_overlay.get_theme(self.config.get("theme", "classic_gold"))
+            def _hex(rgba):
+                return f"#{rgba[0]:02x}{rgba[1]:02x}{rgba[2]:02x}"
+            act = _hex(t["active"])
+            exp = _hex(t["export"])
+            xp_c = _hex(t["xp"])
+            for rk, col in (("food", act), ("wood", act), ("coin", exp), ("xp", xp_c)):
+                if rk in self.fb_vals:
+                    self.fb_vals[rk].config(fg=col)
+        except Exception:
+            pass
 
     def toggle_rate_unit(self) -> None:
         nxt = "min" if self.config.get("rate_unit", "sec") == "sec" else "sec"
@@ -730,6 +772,9 @@ def run_self_test() -> int:
         "log_file": diag_logger.LOG_FILE_PATH,
         "log_file_exists": os.path.isfile(diag_logger.LOG_FILE_PATH),
         "config_file": diag_logger.CONFIG_FILE_PATH,
+        "theme": diag_logger.load_config().get("theme", "classic_gold"),
+        "available_themes": list(native_overlay.THEMES.keys()),
+        "loaded_font": native_overlay.get_loaded_font_info(),
         "layout_samples_1080p": layout_samples,
         "telemetry_snapshot": {
             "game_running": snap.get("game_running"),

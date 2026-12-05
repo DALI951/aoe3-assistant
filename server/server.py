@@ -46,10 +46,10 @@ CLOUDFLARED_CANDIDATES = [
 
 GITHUB_REPO = "DALI951/aoe3-assistant"
 DEFAULT_VERSION_MANIFEST = {
-    "version": "2.0.0",
-    "exe_version": "2.0.0",
+    "version": "2.0.1",
+    "exe_version": "2.0.1",
     "apk_version": "1.3.0",
-    "tag": "v2.0.0",
+    "tag": "v2.0.1",
     "repo": GITHUB_REPO,
     "repo_url": f"https://github.com/{GITHUB_REPO}",
     "version_json_url": f"https://github.com/{GITHUB_REPO}/releases/latest/download/version.json",
@@ -61,11 +61,11 @@ DEFAULT_VERSION_MANIFEST = {
     "local_setup_url": "/releases/AoE3AssistantSetup.exe",
     "local_apk_url": "/releases/AoE3Assistant.apk",
     "release_notes": (
-        "v1.1.0 - Zero defaults when game not running, accurate Match State (PLAYING / PAUSED / WAITING_FOR_MATCH / GAME_NOT_RUNNING), "
-        "XP/s income rate, accurate used/remaining card count, F12 hotkey, draggable HUD overlay, silent mode (all TTS/sound removed), "
-        "and clean uncramped Android layout."
+        "v2.0.1 - Authentic native AoE3 HUD theme: loads AoE3's own Formal436 BT font (TT1141M_.TTF) strictly in-memory from local FONTS/Fonts.bar "
+        "with bold weight & uniform tabular digit spacing; antique parchment-gold & brass default palette + Theme switcher in system tray "
+        "(AoE3 Classic Gold, AoE3 Classic Ivory, Muted DE Sage); crisp (+1,+1) drop shadow; fixed baseline alignment."
     ),
-    "published_at": "2026-11-19T22:00:00Z",
+    "published_at": "2026-12-05T09:00:00Z",
 }
 
 # Exact 44-card "Eco Instant Spam" deck from sp_St. Petersburg_homecity.xml (11 cards per Age I-IV)

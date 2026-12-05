@@ -1,6 +1,6 @@
 """
-AoE3 Assistant — Native Definitive-Edition Style In-Game Resource Rate Overlay
-(pc-app/native_overlay.py) - v2.0.0
+AoE3 Assistant — Native In-Game Resource Rate Overlay (Matched to AoE3 HUD Theme)
+(pc-app/native_overlay.py) - v2.0.1
 
 Renders razor-sharp, anti-aliased, drop-shadowed income rate parentheses directly
 next to each AoE3 resource number inside the native bottom-left resource panel:
@@ -29,11 +29,14 @@ Key features:
 
 import ctypes
 from ctypes import wintypes
+import io
 import math
 import os
+import struct
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+import winreg
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -113,44 +116,98 @@ PANEL_LAYOUTS_1024: Dict[Tuple[bool, str, bool], Dict[str, Tuple[float, float, f
     },
 }
 
-# Clean dark area right beside the Home City flag (strictly left of House icon at 295.5/1024
-# AND above the '195 / 200' pop text at y=652/768 so even 200/200 pop NEVER touches it!)
-XP_LEFT_BOX_1024 = (272.5, 636.0, 294.5, 650.5)
+# Clean dark area right beside the Home City flag (strictly right of flag border at 271.8/1024,
+# left of House icon at 294.4/1024, AND above '195 / 200' pop text at y=652/768).
+XP_LEFT_BOX_1024 = (273.5, 636.0, 294.2, 650.5)
 # Right wall outside the golden vertical frame (used ONLY when 6-7 digits physically fill the cell on small screens)
 EXTERIOR_RIGHT_1024 = 342.0
 
-# Calibrated `Formal436 BT` (`NumbersFont 12`) per-digit advance widths at AscentHeight=18 (ResX >= 1600)
-# Directly calibrated from screen2.jpg (1920x1080): '686'=26px, '133'=23px, '120'=23px, '17'=14px.
-# Includes slight conservative padding (+0.4px/digit) so we NEVER touch AoE3's white digits.
+# Tabular `Formal436 BT` (`NumbersFont 12`) per-digit advance widths at AscentHeight=18 (ResX >= 1600).
+# Measured directly from AoE3's TT1141M_.TTF: every digit 0-9 uses uniform tabular advance width
+# so '112', '150', and '411' all get identical horizontal spacing and align vertically in a column.
 DIGIT_ADVANCE_AT_18: Dict[str, float] = {
     "0": 9.2,
-    "1": 7.4,
-    "2": 8.9,
-    "3": 8.9,
+    "1": 9.2,
+    "2": 9.2,
+    "3": 9.2,
     "4": 9.2,
-    "5": 9.0,
+    "5": 9.2,
     "6": 9.2,
-    "7": 8.4,
-    "8": 9.3,
+    "7": 9.2,
+    "8": 9.2,
     "9": 9.2,
     ",": 4.2,
     "-": 6.5,
 }
 
-# Colors matching AoE3 Definitive Edition aesthetic over dark mahogany (#140B06)
-COLOR_ACTIVE = (138, 240, 152, 255)      # crisp DE soft green (+income)
-COLOR_XP_ACTIVE = (125, 224, 255, 255)   # soft sky-cyan for XP rate
-COLOR_EXPORT_ACTIVE = (248, 212, 118, 255)  # warm pale gold for Asian Export
-COLOR_ZERO = (176, 168, 154, 215)        # subtle parchment gray when 0.0
-COLOR_PAUSED = (232, 206, 148, 220)      # soft muted gold when paused
-COLOR_HOVER = (255, 242, 168, 255)       # warm gold tint on mouse hover (clickable!)
-COLOR_FLASH = (255, 255, 255, 255)       # crisp white flash on click toggle
+# Native AoE3 HUD color themes (sampled from AoE3 mahogany panel #140B06 & antique brass frame #9C7542)
+THEMES: Dict[str, Dict[str, Any]] = {
+    "classic_gold": {
+        "label": "AoE3 Classic Gold",
+        "active": (238, 220, 168, 255),       # #EEDCA8 warm antique parchment-gold
+        "export": (240, 206, 134, 255),       # #F0CE86 warm brass gold for Asian Export
+        "xp": (239, 227, 194, 255),           # #EFE3C2 soft sunlit parchment for XP
+        "zero": (148, 134, 109, 200),         # #94866D muted bronze-taupe when 0
+        "paused": (194, 174, 130, 210),       # #C2AE82 muted antique gold when paused
+        "hover": (255, 247, 220, 255),        # #FFF7DC bright vellum highlight on hover
+        "flash": (255, 255, 255, 255),        # crisp white click flash
+        "hover_fill": (34, 21, 11, 115),      # subtle dark mahogany wash
+        "hover_border": (156, 117, 66, 180),  # #9C7542 sampled HUD brass trim
+        "badge_fill": (20, 11, 6, 234),
+        "badge_border": (156, 117, 66, 235),
+    },
+    "classic_ivory": {
+        "label": "AoE3 Classic Ivory",
+        "active": (235, 229, 216, 245),       # #EBE5D8 crisp aged ivory matching white HUD digits
+        "export": (239, 228, 198, 245),       # #EFE4C6 warm cream-gold for Export
+        "xp": (239, 234, 217, 245),           # #EFEAD9 soft ivory for XP
+        "zero": (140, 132, 120, 190),         # #8C8478 stone-ivory when 0
+        "paused": (198, 190, 176, 205),       # #C6BEB0 muted parchment when paused
+        "hover": (255, 255, 255, 255),        # #FFFFFF pure white hover
+        "flash": (255, 255, 255, 255),
+        "hover_fill": (34, 21, 11, 115),
+        "hover_border": (156, 117, 66, 180),
+        "badge_fill": (20, 11, 6, 234),
+        "badge_border": (156, 117, 66, 235),
+    },
+    "de_sage": {
+        "label": "Muted DE Sage",
+        "active": (196, 223, 155, 255),       # #C4DF9B desaturated antique sage green
+        "export": (232, 204, 136, 255),       # #E8CC88 warm antique gold for Export
+        "xp": (191, 214, 210, 255),           # #BFD6D2 muted colonial slate-teal for XP
+        "zero": (143, 132, 110, 195),         # #8F846E muted bronze-gray when 0
+        "paused": (196, 180, 140, 205),       # #C4B48C muted gold when paused
+        "hover": (238, 248, 220, 255),        # #EEF8DC soft sage-cream hover
+        "flash": (255, 255, 255, 255),
+        "hover_fill": (34, 21, 11, 115),
+        "hover_border": (156, 117, 66, 180),
+        "badge_fill": (20, 11, 6, 234),
+        "badge_border": (156, 117, 66, 235),
+    },
+}
+DEFAULT_THEME = "classic_gold"
 
-# Preferred serif bold fonts matching AoE3's `Formal436 BT` aesthetic (available on standard Windows)
+
+def get_theme(theme_name: Optional[str]) -> Dict[str, Any]:
+    if theme_name in THEMES:
+        return THEMES[str(theme_name)]
+    return THEMES[DEFAULT_THEME]
+
+
+# Backward-compatible aliases (defaulting to native AoE3 Classic Gold theme)
+COLOR_ACTIVE = THEMES[DEFAULT_THEME]["active"]
+COLOR_XP_ACTIVE = THEMES[DEFAULT_THEME]["xp"]
+COLOR_EXPORT_ACTIVE = THEMES[DEFAULT_THEME]["export"]
+COLOR_ZERO = THEMES[DEFAULT_THEME]["zero"]
+COLOR_PAUSED = THEMES[DEFAULT_THEME]["paused"]
+COLOR_HOVER = THEMES[DEFAULT_THEME]["hover"]
+COLOR_FLASH = THEMES[DEFAULT_THEME]["flash"]
+
+# Fallback lining-figure serif fonts if AoE3's own FONTS\Fonts.bar (Formal436 BT) isn't found.
+# Intentionally excludes Georgia Bold (old-style descending digits 3,4,5 and tiny 0).
 _FONT_CANDIDATES = [
-    r"C:\Windows\Fonts\georgiab.ttf",   # Georgia Bold (classic crisp serif numbers)
+    r"C:\Windows\Fonts\cambriab.ttf",   # Cambria Bold (classic serif, lining tabular figures)
     r"C:\Windows\Fonts\palab.ttf",      # Palatino Linotype Bold
-    r"C:\Windows\Fonts\cambriab.ttf",   # Cambria Bold
     r"C:\Windows\Fonts\timesbd.ttf",    # Times New Roman Bold
     r"C:\Windows\Fonts\seguisb.ttf",    # Segoe UI Semibold fallback
     r"C:\Windows\Fonts\arialbd.ttf",    # Arial Bold fallback
@@ -160,11 +217,164 @@ _COMPACT_FONT_CANDIDATES = [
     r"C:\Windows\Fonts\bahnschrift.ttf",
     r"C:\Windows\Fonts\calibrib.ttf",   # Calibri Bold (clean narrow metrics)
     r"C:\Windows\Fonts\seguisb.ttf",    # Segoe UI Semibold
-    r"C:\Windows\Fonts\georgiab.ttf",
+    r"C:\Windows\Fonts\cambriab.ttf",
 ]
+_AOE3_DEFAULT_DIRS = [
+    r"C:\Program Files (x86)\Age of Empires III - Complete Collection",
+    r"C:\Program Files\Age of Empires III - Complete Collection",
+    r"C:\Program Files (x86)\Steam\steamapps\common\Age Of Empires 3\bin",
+    r"C:\Program Files (x86)\Microsoft Games\Age of Empires III",
+]
+_AOE3_REG_PATHS = [
+    r"SOFTWARE\WOW6432Node\Microsoft\Microsoft Games\Age of Empires 3\1.0",
+    r"SOFTWARE\Microsoft\Microsoft Games\Age of Empires 3\1.0",
+    r"SOFTWARE\WOW6432Node\Microsoft\Microsoft Games\Age of Empires 3 Expansion Pack 2\1.0",
+    r"SOFTWARE\WOW6432Node\Microsoft\Microsoft Games\Age of Empires 3 Expansion Pack\1.0",
+]
+_font_lock = threading.Lock()
+_aoe3_font_bytes: Optional[bytes] = None
+_aoe3_font_source: str = ""
+_aoe3_font_checked_static: bool = False
+_aoe3_font_checked_exes: set = set()
+_aoe3_font_logged_source: Optional[str] = None
 _font_path_cache: Optional[str] = None
 _compact_font_path_cache: Optional[str] = None
-_font_obj_cache: Dict[Tuple[bool, int], ImageFont.FreeTypeFont] = {}
+_font_obj_cache: Dict[Tuple[bool, int, bool], ImageFont.FreeTypeFont] = {}
+
+
+def _extract_ttf_from_fonts_bar(bar_path: str, target_name: str = "TT1141M_.TTF") -> Optional[bytes]:
+    """
+    Read-only in-memory extractor for AoE3's ESPN BAR v2 `FONTS\\Fonts.bar`.
+    Uses seek() to read ONLY the entry table + the ~51 KB target font (never loads the 23.6 MB archive
+    into RAM and never extracts or redistributes proprietary font files onto disk).
+    """
+    if not bar_path or not os.path.isfile(bar_path):
+        return None
+    try:
+        file_size = os.path.getsize(bar_path)
+        if file_size < 0x140:
+            return None
+        with open(bar_path, "rb") as f:
+            f.seek(0x11C)
+            hdr = f.read(4)
+            if len(hdr) != 4:
+                return None
+            (table_off,) = struct.unpack("<I", hdr)
+            if table_off < 0x120 or table_off >= file_size:
+                return None
+            table_len = file_size - table_off
+            if table_len > 2 * 1024 * 1024:
+                return None
+            f.seek(table_off)
+            table_data = f.read(table_len)
+
+            needle = target_name.encode("utf-16-le")
+            idx = table_data.find(needle)
+            if idx < 0:
+                # Case-insensitive fallback scan over ASCII UTF-16-LE filenames
+                idx = table_data.lower().find(target_name.lower().encode("utf-16-le"))
+            if idx < 32:
+                return None
+
+            entry_off, entry_size = struct.unpack_from("<2I", table_data, idx - 32)
+            if entry_size < 1024 or entry_size > 5 * 1024 * 1024:
+                return None
+            if entry_off < 0x120 or entry_off + entry_size > table_off:
+                return None
+
+            f.seek(entry_off)
+            ttf_bytes = f.read(entry_size)
+            if len(ttf_bytes) != entry_size:
+                return None
+            if ttf_bytes[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+                return None
+
+            # Verify Pillow/FreeType accepts the in-memory font buffer
+            test_font = ImageFont.truetype(io.BytesIO(ttf_bytes), 16)
+            _ = test_font.getname()
+            return ttf_bytes
+    except Exception:
+        return None
+
+
+def _get_registry_aoe3_dirs() -> List[str]:
+    dirs: List[str] = []
+    for subkey in _AOE3_REG_PATHS:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey, 0, winreg.KEY_READ) as k:
+                val, _ = winreg.QueryValueEx(k, "SetupPath")
+                if isinstance(val, str) and val.strip():
+                    dirs.append(val.strip())
+        except Exception:
+            continue
+    return dirs
+
+
+def load_aoe3_formal436_font(exe_path: str = "") -> Optional[bytes]:
+    """
+    Locate and load AoE3's native `Formal436 BT` (`TT1141M_.TTF`) strictly in-memory from
+    the user's own local `FONTS\\Fonts.bar` archive. Caches bytes once loaded.
+    """
+    global _aoe3_font_bytes, _aoe3_font_source, _aoe3_font_checked_static, _aoe3_font_logged_source
+    exe_norm = os.path.normcase(os.path.abspath(exe_path)) if exe_path else ""
+    with _font_lock:
+        if _aoe3_font_bytes is not None:
+            return _aoe3_font_bytes
+        if _aoe3_font_checked_static and (not exe_norm or exe_norm in _aoe3_font_checked_exes):
+            return None
+
+        candidate_dirs: List[str] = []
+        if exe_norm:
+            _aoe3_font_checked_exes.add(exe_norm)
+            d = os.path.dirname(exe_norm)
+            candidate_dirs.append(d)
+            parent = os.path.dirname(d)
+            if parent and parent != d:
+                candidate_dirs.append(parent)
+        if not _aoe3_font_checked_static:
+            _aoe3_font_checked_static = True
+            candidate_dirs.extend(_get_registry_aoe3_dirs())
+            candidate_dirs.extend(_AOE3_DEFAULT_DIRS)
+
+        seen_dirs = set()
+        for base_dir in candidate_dirs:
+            if not base_dir:
+                continue
+            key_d = os.path.normcase(base_dir)
+            if key_d in seen_dirs:
+                continue
+            seen_dirs.add(key_d)
+            bar_path = os.path.join(base_dir, "FONTS", "Fonts.bar")
+            ttf = _extract_ttf_from_fonts_bar(bar_path)
+            if ttf is not None:
+                _aoe3_font_bytes = ttf
+                _aoe3_font_source = f"Formal436 BT (in-memory from {bar_path})"
+                _font_obj_cache.clear()
+                if _aoe3_font_logged_source != _aoe3_font_source:
+                    _aoe3_font_logged_source = _aoe3_font_source
+                    diag_logger.record_event("font", f"Loaded native game font: {_aoe3_font_source} ({len(ttf)} B)")
+                return _aoe3_font_bytes
+
+        fallback = _find_best_font_path(compact=False)
+        fb_tag = f"fallback:{os.path.basename(fallback) if fallback else 'default'}"
+        if _aoe3_font_logged_source != fb_tag:
+            _aoe3_font_logged_source = fb_tag
+            diag_logger.record_event(
+                "font",
+                f"AoE3 Fonts.bar not located yet; using lining serif fallback ({fallback or 'PIL default'})",
+            )
+        return None
+
+
+def is_native_game_font_loaded() -> bool:
+    return _aoe3_font_bytes is not None
+
+
+def get_loaded_font_info() -> str:
+    if _aoe3_font_bytes is not None:
+        return _aoe3_font_source
+    fp = _find_best_font_path(compact=False)
+    return f"Fallback ({os.path.basename(fp) if fp else 'PIL default'})"
 
 
 def _find_best_font_path(compact: bool = False) -> str:
@@ -188,17 +398,43 @@ def _find_best_font_path(compact: bool = False) -> str:
     return ""
 
 
-def _get_font(px_size: int, compact: bool = False) -> ImageFont.FreeTypeFont:
+def _get_font_with_style(px_size: int, compact: bool = False) -> Tuple[ImageFont.FreeTypeFont, int]:
+    """
+    Return `(font, stroke_width)` for 2x supersampled rendering.
+    When rendering AoE3's native `Formal436 BT` Regular (`TT1141M_.TTF`), returns
+    `stroke_width=1` (0.5px effective weight at 1x) to match `fonts3.xml` `Bold="true"`.
+    """
     px_size = max(8, int(round(px_size)))
-    key = (bool(compact), px_size)
-    if key in _font_obj_cache:
-        return _font_obj_cache[key]
-    fp = _find_best_font_path(compact=compact)
-    try:
-        f = ImageFont.truetype(fp, px_size) if fp else ImageFont.load_default()
-    except Exception:
-        f = ImageFont.load_default()
-    _font_obj_cache[key] = f
+    if not compact and _aoe3_font_bytes is None and not _aoe3_font_checked_static:
+        load_aoe3_formal436_font("")
+
+    use_native = (not compact) and (_aoe3_font_bytes is not None)
+    key = (bool(compact), px_size, use_native)
+    cached = _font_obj_cache.get(key)
+    if cached is not None:
+        return cached, (1 if use_native else 0)
+
+    f: Optional[ImageFont.FreeTypeFont] = None
+    if use_native and _aoe3_font_bytes is not None:
+        try:
+            f = ImageFont.truetype(io.BytesIO(_aoe3_font_bytes), px_size)
+        except Exception:
+            f = None
+            use_native = False
+
+    if f is None:
+        fp = _find_best_font_path(compact=compact)
+        try:
+            f = ImageFont.truetype(fp, px_size) if fp else ImageFont.load_default()
+        except Exception:
+            f = ImageFont.load_default()
+
+    _font_obj_cache[(bool(compact), px_size, use_native)] = f
+    return f, (1 if use_native else 0)
+
+
+def _get_font(px_size: int, compact: bool = False) -> ImageFont.FreeTypeFont:
+    f, _ = _get_font_with_style(px_size, compact=compact)
     return f
 
 
@@ -218,18 +454,23 @@ def estimate_aoe3_number_width_px(resource_value: float, client_w: int) -> float
     val_int = max(0, int(math.floor(max(0.0, float(resource_value)) + 1e-6)))
     s = str(val_int)
     scale = aoe3_numbers_ascent_px(client_w) / 18.0
-    # Base sum of per-digit advances + 1px italic/shadow overhang
+    # Base sum of tabular per-digit advances + slight drop-shadow overhang
     raw_w = sum(DIGIT_ADVANCE_AT_18.get(ch, 9.2) for ch in s) * scale
     return raw_w + max(1.5, 2.0 * scale)
 
 
+_REF_BASELINE_TEXT = "(+034568/s)"
+_REF_XHEIGHT_TEXT = "012"
+
+
 def _measure_text_px(text: str, font_px: float, compact: bool = False) -> Tuple[int, int]:
-    """Measure exact rendered pixel width/height using 2x supersampled font metrics."""
-    f2 = _get_font(max(12, int(round(font_px * 2.0))), compact=compact)
+    """Measure exact rendered pixel width/height using 2x supersampled font metrics & bold stroke."""
+    f2, sw = _get_font_with_style(max(12, int(round(font_px * 2.0))), compact=compact)
     dummy = ImageDraw.Draw(Image.new("RGBA", (4, 4), (0, 0, 0, 0)))
-    bbox = dummy.textbbox((0, 0), text, font=f2)
+    bbox = dummy.textbbox((0, 0), text, font=f2, stroke_width=sw)
+    ref_bbox = dummy.textbbox((0, 0), _REF_BASELINE_TEXT, font=f2, stroke_width=sw)
     w = math.ceil((bbox[2] - bbox[0]) / 2.0)
-    h = math.ceil((bbox[3] - bbox[1]) / 2.0)
+    h = math.ceil(max(bbox[3] - bbox[1], ref_bbox[3] - ref_bbox[1]) / 2.0)
     return w, h
 
 
@@ -282,6 +523,7 @@ def compute_row_layout(
     client_h: int,
     nudge_x: int = 0,
     nudge_y: int = 0,
+    max_font_px: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Compute exact client-relative `(x, y, w, h)`, chosen text, font_px, and overflow badge flag
@@ -300,8 +542,9 @@ def compute_row_layout(
     box_top = y1 * sy
     box_bot = y2 * sy
     box_h = max(14.0, box_bot - box_top)
-    # Match AoE3's vertical text baseline calibrated to screen2.jpg (+1.1 units in 768-space)
-    row_cy = (box_top + box_bot) * 0.5 + (1.1 * sy)
+    # Match AoE3's vertical x-height midline measured directly on screen2.jpg (1080p '120'=+1.47*sy,
+    # '133'=+1.3*sy, '686'=+1.1*sy) and live 768p capture ('411'/'112'/'150').
+    row_cy = (box_top + box_bot) * 0.5 + (1.45 * sy)
 
     # Number left padding calibrated from screen2.jpg: 283*1.875=530.6, white digit starts at 534 (+3.4px)
     left_pad = max(2.0, 1.8 * sx)
@@ -315,17 +558,28 @@ def compute_row_layout(
     pad_x = 2  # horizontal shadow + hit-area padding inside bitmap
     pad_y = 2
 
-    # Base font size proportional to AoE3's own NumbersFont height (slightly sleeker so numbers stay primary)
+    # Ensure Formal436 BT probe ran once so base_font_px uses accurate optical scaling
+    if _aoe3_font_bytes is None and not _aoe3_font_checked_static:
+        load_aoe3_formal436_font("")
+
+    # Base font size proportional to AoE3's own NumbersFont height (slightly sleeker so white totals stay primary).
+    # Formal436 BT has a compact x-height relative to its em square (~0.56 vs ~0.70 for standard fonts),
+    # so bump its em size moderately (~1.08x) to match AoE3's white digit height across 1080p & 768p.
     ascent = aoe3_numbers_ascent_px(client_w)
+    native_boost = 1.08 if _aoe3_font_bytes is not None else 1.0
     base_font_px = max(9.0, min(18.0, ascent * 0.72 * (client_h / 1080.0 if client_h > 1080 else 1.0)))
     if client_w >= 1600 and client_h >= 900:
-        base_font_px = max(12.0, min(17.0, 13.0 * (client_h / 1080.0)))
+        base_font_px = max(11.5, min(16.5, 12.6 * (client_h / 1080.0)))
     elif client_w >= 1280:
-        base_font_px = max(10.0, 11.0 * (client_h / 768.0))
+        base_font_px = max(9.5, 10.2 * (client_h / 768.0))
     else:
-        base_font_px = 9.5
+        base_font_px = 9.0
 
-    min_font_px = max(7.5, base_font_px * 0.66)
+    serif_base_px = min(20.0, base_font_px * native_boost)
+    if max_font_px is not None and max_font_px > 0:
+        serif_base_px = min(serif_base_px, float(max_font_px))
+        base_font_px = min(base_font_px, float(max_font_px))
+    min_font_px = max(7.4, min(base_font_px, serif_base_px) * 0.66)
     candidates = build_rate_candidates(rate_per_sec, unit, is_xp=False)
 
     # Remove duplicates preserving priority order
@@ -346,9 +600,9 @@ def compute_row_layout(
     chosen_gap = gap_px
     overflow = False
 
-    # Pass 1: Classic Georgia Bold (serif) at readable sizes (keeps native AoE3 look on 1-4 digits!)
+    # Pass 1: Authentic Formal436 BT (or lining serif fallback) at readable sizes (1-4 digits!)
     fitted = False
-    serif_steps = [base_font_px, base_font_px * 0.92, base_font_px * 0.85]
+    serif_steps = [serif_base_px, serif_base_px * 0.92, serif_base_px * 0.84, serif_base_px * 0.77]
     compact_steps = [base_font_px, base_font_px * 0.92, base_font_px * 0.84, base_font_px * 0.78, min_font_px]
 
     for use_compact, steps in ((False, serif_steps), (True, compact_steps)):
@@ -423,6 +677,40 @@ def compute_row_layout(
     }
 
 
+def harmonize_row_layouts(
+    rows: Dict[str, Dict[str, Any]],
+    values_and_rates: Dict[str, Tuple[float, float]],
+    unit: str,
+    panel_rects: Dict[str, Tuple[float, float, float, float]],
+    client_w: int,
+    client_h: int,
+    nudge_x: int = 0,
+    nudge_y: int = 0,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Keep sibling non-overflow resource rows rendered at one uniform font size when using the
+    same font style (e.g. prevents `(+0/s)` from looking bigger than `(+12.4/s)` or `(+3.5/s)`).
+    If a single row had to shrink heavily due to a huge 6-digit resource total (>28% delta),
+    other normal rows keep their clean size.
+    """
+    native_rows = [k for k, l in rows.items() if k != "xp" and not l.get("overflow") and not l.get("compact_font")]
+    if len(native_rows) < 2:
+        return rows
+    sizes = [float(rows[k]["font_px"]) for k in native_rows]
+    lo, hi = min(sizes), max(sizes)
+    if hi - lo <= 0.15 or lo < hi * 0.72:
+        return rows
+    out = dict(rows)
+    for k in native_rows:
+        if float(out[k]["font_px"]) > lo + 0.1:
+            val, rate = values_and_rates[k]
+            out[k] = compute_row_layout(
+                k, val, rate, unit, panel_rects[k], client_w, client_h,
+                nudge_x=nudge_x, nudge_y=nudge_y, max_font_px=lo,
+            )
+    return out
+
+
 def compute_xp_layout(
     xp_rate_per_sec: float,
     unit: str,
@@ -438,36 +726,46 @@ def compute_xp_layout(
     box_left = x1 * sx
     box_right = x2 * sx
     row_cy = ((y1 + y2) * 0.5) * sy
-    max_w = max(24.0, box_right - box_left)
+    max_w = max(16.0, box_right - box_left)
 
+    if _aoe3_font_bytes is None and not _aoe3_font_checked_static:
+        load_aoe3_formal436_font("")
     base_font_px = max(8.5, min(12.0, 10.5 * (client_h / 1080.0)))
+    native_base_px = base_font_px * (1.06 if _aoe3_font_bytes is not None else 1.0)
     cands = build_rate_candidates(xp_rate_per_sec, unit, is_xp=False)
     chosen_text = cands[-1]
-    chosen_font = max(7.5, base_font_px * 0.78)
+    chosen_font = max(6.8, base_font_px * 0.72)
+    # Prefer keeping the full unit ('/s' or '/m'): try Formal436 BT first, then narrow compact bold
     for cand in cands:
-        for fpx in (base_font_px, base_font_px * 0.90, base_font_px * 0.80, max(7.5, base_font_px * 0.74)):
-            tw, th = _measure_text_px(cand, fpx, compact=True)
-            if tw + 4 <= max_w:
-                chosen_text, chosen_font = cand, fpx
-                win_w = tw + 6
-                win_h = max(13, th + 4)
-                win_x = int(round(box_left))
-                win_y = int(round(row_cy - win_h * 0.5))
-                return {
-                    "key": "xp",
-                    "text": chosen_text,
-                    "font_px": round(chosen_font, 2),
-                    "compact_font": True,
-                    "x": win_x + int(nudge_x),
-                    "y": win_y + int(nudge_y),
-                    "w": int(win_w),
-                    "h": int(win_h),
-                    "num_start_x": round(box_left, 1),
-                    "num_end_x": round(box_left, 1),
-                    "box_right": round(box_right, 1),
-                    "digits": 0,
-                    "overflow": False,
-                }
+        for use_compact, steps in (
+            (False, (native_base_px, native_base_px * 0.90, native_base_px * 0.82)),
+            (True, (base_font_px, base_font_px * 0.90, base_font_px * 0.80, max(6.8, base_font_px * 0.72))),
+        ):
+            for fpx in steps:
+                if fpx < 6.7:
+                    continue
+                tw, th = _measure_text_px(cand, fpx, compact=use_compact)
+                if tw + 4 <= max_w:
+                    chosen_text, chosen_font = cand, fpx
+                    win_w = min(int(math.ceil(max_w)), tw + 5)
+                    win_h = max(13, th + 4)
+                    win_x = int(round(box_left))
+                    win_y = int(round(row_cy - win_h * 0.5))
+                    return {
+                        "key": "xp",
+                        "text": chosen_text,
+                        "font_px": round(chosen_font, 2),
+                        "compact_font": use_compact,
+                        "x": win_x + int(nudge_x),
+                        "y": win_y + int(nudge_y),
+                        "w": int(win_w),
+                        "h": int(win_h),
+                        "num_start_x": round(box_left, 1),
+                        "num_end_x": round(box_left, 1),
+                        "box_right": round(box_right, 1),
+                        "digits": 0,
+                        "overflow": False,
+                    }
     tw, th = _measure_text_px(chosen_text, chosen_font, compact=True)
     win_w = min(int(max_w), tw + 6)
     win_h = max(13, th + 4)
@@ -498,10 +796,12 @@ def render_rate_bitmap(
     hovered: bool = False,
     clickable_hit_alpha: int = 8,
     compact_font: bool = False,
+    theme_name: str = DEFAULT_THEME,
 ) -> Image.Image:
     """
-    Render a 2x supersampled crisp anti-aliased RGBA image with AoE3-style soft dark
-    drop-shadow. Zero blocky rectangle background unless `overflow_badge=True` or `hovered=True`.
+    Render a 2x supersampled crisp anti-aliased RGBA image with AoE3's native `fonts3.xml`
+    (+1, +1) dark drop-shadow and optional Formal436 BT faux-bold weight.
+    Uses a constant reference string bbox so every row shares an identical vertical baseline.
     `clickable_hit_alpha` paints an imperceptible alpha (8/255 ≈ 3%) across the tight label
     so clicking anywhere on `(+12.4/s)` (even between strokes) triggers the toggle cleanly.
     """
@@ -509,49 +809,72 @@ def render_rate_bitmap(
     h = max(8, int(h))
     scale = 2
     sw, sh = w * scale, h * scale
+    theme = get_theme(theme_name)
 
     bg_alpha = max(0, min(255, int(clickable_hit_alpha)))
     img = Image.new("RGBA", (sw, sh), (18, 10, 6, bg_alpha))
     draw = ImageDraw.Draw(img)
 
     if overflow_badge:
-        # Native dark mahogany plate with warm antique bronze border
+        # Native dark mahogany plate with sampled antique brass HUD border (#9C7542)
         draw.rounded_rectangle(
             [(1, 1), (sw - 2, sh - 2)],
             radius=6,
-            fill=(20, 11, 7, 228),
-            outline=(156, 118, 72, 235),
+            fill=theme["badge_fill"],
+            outline=theme["badge_border"],
             width=2,
         )
     elif hovered:
-        # Whisper-subtle warm golden highlight on hover to signal click-to-toggle (/s <-> /m)
+        # Subtle dark mahogany wash + antique brass hairline border signalling click-to-toggle
         draw.rounded_rectangle(
             [(0, 0), (sw - 1, sh - 1)],
-            radius=5,
-            fill=(65, 48, 22, 95),
-            outline=(220, 182, 96, 150),
+            radius=4,
+            fill=theme["hover_fill"],
+            outline=theme["hover_border"],
             width=1,
         )
 
-    font = _get_font(max(12, int(round(font_px * scale))), compact=compact_font)
-    bbox = draw.textbbox((0, 0), text, font=font)
+    font, stroke_w = _get_font_with_style(max(12, int(round(font_px * scale))), compact=compact_font)
+    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke_w)
+    ref_bbox = draw.textbbox((0, 0), _REF_BASELINE_TEXT, font=font, stroke_width=stroke_w)
+    xh_bbox = draw.textbbox((0, 0), _REF_XHEIGHT_TEXT, font=font, stroke_width=stroke_w)
     tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
 
     if overflow_badge:
         tx = (sw - tw) / 2.0 - bbox[0]
     else:
         tx = 2.0 * scale - bbox[0]
-    ty = (sh - th) / 2.0 - bbox[1]
+    # Center the x-height digit midline ('012') on sh/2 so rate digits align dead-level with
+    # AoE3's white resource digits, clamped safely so ascenders/descenders/shadow never clip.
+    xh_mid = 0.5 * (xh_bbox[1] + xh_bbox[3])
+    ty = (sh * 0.5) - xh_mid
+    min_ty = 1.0 - min(bbox[1], ref_bbox[1])
+    max_ty = (sh - 3.0) - max(bbox[3], ref_bbox[3])
+    if min_ty <= max_ty:
+        ty = max(min_ty, min(max_ty, ty))
+    else:
+        ty = (sh - (ref_bbox[3] - ref_bbox[1])) * 0.5 - ref_bbox[1]
 
-    # Soft AoE3-authentic dark shadow (matches fonts3.xml BackgroundShadow=true, Offset=1)
-    shadow_soft = (0, 0, 0, 130)
-    shadow_main = (0, 0, 0, 225)
-    for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-        draw.text((tx + ox, ty + oy), text, font=font, fill=shadow_soft)
-    draw.text((tx + 2, ty + 2), text, font=font, fill=shadow_main)
-    # Crisp foreground text
-    draw.text((tx, ty), text, font=font, fill=color_rgba)
+    # Authentic AoE3 `fonts3.xml` crisp (+1, +1) drop shadow (no blurry 4-way glow)
+    shadow_alpha = int(round(190 * (color_rgba[3] / 255.0)))
+    shadow_main = (0, 0, 0, max(90, min(215, shadow_alpha)))
+    draw.text(
+        (tx + 2, ty + 2),
+        text,
+        font=font,
+        fill=shadow_main,
+        stroke_width=stroke_w,
+        stroke_fill=shadow_main,
+    )
+    # Crisp foreground text (matching `Bold="true"` for Formal436 BT via stroke_width=1 at 2x)
+    draw.text(
+        (tx, ty),
+        text,
+        font=font,
+        fill=color_rgba,
+        stroke_width=stroke_w,
+        stroke_fill=color_rgba,
+    )
 
     return img.resize((w, h), Image.Resampling.LANCZOS)
 
@@ -984,12 +1307,22 @@ class NativeRateOverlayManager:
         cw, ch = win["client_w"], win["client_h"]
         cx, cy = win["client_x"], win["client_y"]
 
+        # Load AoE3's native Formal436 BT font in-memory once exe_path is known
+        exe_path = str(snap.get("exe_path") or "")
+        if not is_native_game_font_loaded():
+            load_aoe3_formal436_font(exe_path)
+        native_font_ready = is_native_game_font_loaded()
+
         ui_mode = cfg.get("ui_mode", "auto")
         minimized_ui = bool(snap.get("ui_minimized", True)) if ui_mode == "auto" else (ui_mode == "min")
         vt_mode = cfg.get("villager_tasks_mode", "auto")
         show_vt = bool(snap.get("ui_show_villager_tasks", True)) if vt_mode == "auto" else (vt_mode == "on")
         civ_fam = snap.get("civ_family", "eur")
         unit = cfg.get("rate_unit", "sec")
+        theme_name = str(cfg.get("theme", DEFAULT_THEME))
+        if theme_name not in THEMES:
+            theme_name = DEFAULT_THEME
+        theme = THEMES[theme_name]
         nudge_x = int(cfg.get("nudge_x", 0))
         nudge_y = int(cfg.get("nudge_y", 0))
         show_xp = bool(cfg.get("show_xp_rate", True))
@@ -998,6 +1331,7 @@ class NativeRateOverlayManager:
 
         panel_rects = get_panel_rects_1024(show_vt, civ_fam, minimized_ui)
         active_layouts: Dict[str, Dict[str, Any]] = {}
+        vals_and_rates: Dict[str, Tuple[float, float]] = {}
 
         for rk in ("food", "wood", "coin", "export"):
             if rk not in panel_rects:
@@ -1005,8 +1339,13 @@ class NativeRateOverlayManager:
                 continue
             val = float(snap.get(rk, 0.0) or 0.0)
             rate = float(snap.get(f"{rk}_per_sec", 0.0) or 0.0)
+            vals_and_rates[rk] = (val, rate)
             lay = compute_row_layout(rk, val, rate, unit, panel_rects[rk], cw, ch, nudge_x, nudge_y)
             active_layouts[rk] = lay
+
+        active_layouts = harmonize_row_layouts(
+            active_layouts, vals_and_rates, unit, panel_rects, cw, ch, nudge_x, nudge_y
+        )
 
         if show_xp:
             xp_rate = float(snap.get("xp_per_sec", 0.0) or 0.0)
@@ -1021,29 +1360,32 @@ class NativeRateOverlayManager:
             rate_val = float(snap.get(f"{slot}_per_sec", 0.0) or 0.0)
             hovered = (self._hovered_slot == slot)
             if flashing:
-                color = COLOR_FLASH
+                color = theme["flash"]
             elif hovered:
-                color = COLOR_HOVER
+                color = theme["hover"]
             elif is_paused:
-                color = COLOR_PAUSED
+                color = theme["paused"]
             elif rate_val < 0.05:
-                color = COLOR_ZERO
+                color = theme["zero"]
             elif slot == "xp":
-                color = COLOR_XP_ACTIVE
+                color = theme["xp"]
             elif slot == "export":
-                color = COLOR_EXPORT_ACTIVE
+                color = theme["export"]
             else:
-                color = COLOR_ACTIVE
+                color = theme["active"]
 
             sx = cx + lay["x"]
             sy = cy + lay["y"]
             is_compact = bool(lay.get("compact_font", False))
-            cache_key = (lay["text"], lay["w"], lay["h"], lay["font_px"], is_compact, color, lay["overflow"], hovered, sx, sy)
+            cache_key = (
+                lay["text"], lay["w"], lay["h"], lay["font_px"], is_compact,
+                theme_name, native_font_ready, color, lay["overflow"], hovered, sx, sy,
+            )
             if self._render_cache.get(slot) != cache_key:
                 bmp = render_rate_bitmap(
                     lay["text"], lay["w"], lay["h"], lay["font_px"],
                     color, overflow_badge=lay["overflow"], hovered=hovered,
-                    compact_font=is_compact,
+                    compact_font=is_compact, theme_name=theme_name,
                 )
                 _upload_layered_bitmap(hwnd, bmp, sx, sy)
                 self._render_cache[slot] = cache_key
@@ -1061,19 +1403,21 @@ class NativeRateOverlayManager:
             "window": win,
             "panel_key": f"vt={show_vt},fam={civ_fam},min={minimized_ui}",
             "unit": unit,
+            "theme": theme_name,
+            "font": get_loaded_font_info(),
             "nudge": [nudge_x, nudge_y],
             "slots": active_layouts,
         }
         with self._lock:
             self._last_layout_diag = diag
 
-        log_key = (cw, ch, cx, cy, show_vt, civ_fam, minimized_ui, unit, nudge_x, nudge_y)
+        log_key = (cw, ch, cx, cy, show_vt, civ_fam, minimized_ui, unit, theme_name, native_font_ready, nudge_x, nudge_y)
         if log_key != self._last_layout_log_key:
             self._last_layout_log_key = log_key
             diag_logger.record_event(
                 "overlay",
                 f"Anchored native overlay | client={cw}x{ch}@({cx},{cy}) panel=({show_vt},{civ_fam},{minimized_ui}) "
-                f"unit=/{unit} nudge=({nudge_x},{nudge_y}) food={active_layouts.get('food')}",
+                f"unit=/{unit} theme={theme_name} font={get_loaded_font_info()} nudge=({nudge_x},{nudge_y}) food={active_layouts.get('food')}",
             )
 
     def _run_loop(self) -> None:
