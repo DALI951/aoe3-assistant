@@ -1,6 +1,6 @@
 """
 AoE3 Assistant — System Tray Companion, Native AoE3-Themed Overlay & Optional Mini-Bar
-(pc-app/app_ui.py) - v2.0.1
+(pc-app/app_ui.py) - v2.0.2
 
 Features:
 - Silent Windows System Tray App (sits cleanly near NVIDIA / Lively in the taskbar corner;
@@ -58,7 +58,7 @@ def _enable_dpi_awareness() -> None:
 
 _enable_dpi_awareness()
 
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 APP_NAME = "AoE3 Assistant"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 REG_RUN_VALUE = "AoE3Assistant"
@@ -68,8 +68,10 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXE_DIR = os.path.dirname(os.path.abspath(sys.executable))
 MEIPASS_DIR = getattr(sys, "_MEIPASS", "")
 REPO_ROOT = os.path.abspath(os.path.join(APP_DIR, ".."))
-for _p in (MEIPASS_DIR, APP_DIR, EXE_DIR, os.path.abspath(os.path.join(EXE_DIR, "..", "pc-app")), REPO_ROOT):
-    if _p and os.path.isdir(_p) and _p not in sys.path:
+for _p in reversed((MEIPASS_DIR, APP_DIR, EXE_DIR, os.path.abspath(os.path.join(EXE_DIR, "..", "pc-app")), REPO_ROOT)):
+    if _p and os.path.isdir(_p):
+        if _p in sys.path:
+            sys.path.remove(_p)
         sys.path.insert(0, _p)
 
 import diag_logger
@@ -228,7 +230,13 @@ class AoE3AssistantApp:
         if force_show_floating:
             self.config["show_floating_bar"] = True
 
-        self.overlay_enabled: bool = bool(self.config.get("overlay_enabled", True))
+        # Always start with the native in-game overlay ENABLED on launch/upgrade so an accidental F12
+        # press in a prior session (e.g. Steam screenshot key) never leaves it permanently invisible.
+        self.overlay_enabled: bool = True
+        if not bool(self.config.get("overlay_enabled", True)):
+            self.config["overlay_enabled"] = True
+            diag_logger.save_config(self.config)
+            diag_logger.record_event("startup", "Reset previously saved overlay_enabled=False back to True on launch")
         self.floating_visible: bool = bool(self.config.get("show_floating_bar", False))
 
         self.local_server = os.environ.get("AOE3_SERVER_URL", self.config.get("local_server_url", "http://127.0.0.1:8765"))
@@ -249,8 +257,11 @@ class AoE3AssistantApp:
         if not self.floating_visible:
             self.root.withdraw()
 
-        # Start native DE-style in-game layered overlay manager
-        self.native_mgr = native_overlay.NativeRateOverlayManager(on_toggle_unit=self.toggle_rate_unit)
+        # Start native AoE3-style in-game layered overlay manager
+        self.native_mgr = native_overlay.NativeRateOverlayManager(
+            on_toggle_unit=self.toggle_rate_unit,
+            on_reenable=self.schedule_force_enable_overlay,
+        )
         self.native_mgr.update_state(self.latest_snapshot, self.config, self.overlay_enabled)
         self.native_mgr.start()
 
@@ -371,10 +382,10 @@ class AoE3AssistantApp:
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         d.rounded_rectangle([(4, 4), (60, 60)], radius=12, fill=(20, 11, 6, 255), outline=(156, 117, 66, 255), width=4)
-        # Clean antique sword + parchment-gold rate bar matching AoE3 HUD
-        d.rectangle([(30, 13), (34, 43)], fill=(238, 220, 168, 255))
-        d.rectangle([(21, 22), (43, 26)], fill=(238, 220, 168, 255))
-        d.rounded_rectangle([(15, 48), (49, 53)], radius=2, fill=(240, 206, 134, 255))
+        # Clean crisp white sword + antique gold rate bar matching AoE3 HUD
+        d.rectangle([(30, 13), (34, 43)], fill=(255, 255, 255, 255))
+        d.rectangle([(21, 22), (43, 26)], fill=(255, 255, 255, 255))
+        d.rounded_rectangle([(15, 48), (49, 53)], radius=2, fill=(238, 220, 168, 255))
         return img
 
     def _init_tray_icon(self) -> None:
@@ -441,7 +452,8 @@ class AoE3AssistantApp:
             pystray.MenuItem(
                 "Theme",
                 pystray.Menu(
-                    pystray.MenuItem("AoE3 Classic Gold (Default)", _set_theme("classic_gold"), checked=lambda _it: self.config.get("theme", "classic_gold") == "classic_gold", radio=True),
+                    pystray.MenuItem("AoE3 Classic White (Default)", _set_theme("classic_white"), checked=lambda _it: self.config.get("theme", "classic_white") == "classic_white", radio=True),
+                    pystray.MenuItem("AoE3 Classic Gold", _set_theme("classic_gold"), checked=lambda _it: self.config.get("theme") == "classic_gold", radio=True),
                     pystray.MenuItem("AoE3 Classic Ivory", _set_theme("classic_ivory"), checked=lambda _it: self.config.get("theme") == "classic_ivory", radio=True),
                     pystray.MenuItem("Muted DE Sage", _set_theme("de_sage"), checked=lambda _it: self.config.get("theme") == "de_sage", radio=True),
                 ),
@@ -450,6 +462,10 @@ class AoE3AssistantApp:
                 "Show XP Rate",
                 lambda _i, _it: self._toggle_bool_cfg("show_xp_rate"),
                 checked=lambda _it: bool(self.config.get("show_xp_rate", True)),
+            ),
+            pystray.MenuItem(
+                "Test Overlay Preview (5s)",
+                lambda _i, _it: self.native_mgr.trigger_test_preview(5.0),
             ),
             pystray.MenuItem(
                 "Show Floating Mini-Bar",
@@ -527,7 +543,7 @@ class AoE3AssistantApp:
 
     def _apply_floating_bar_theme(self) -> None:
         try:
-            t = native_overlay.get_theme(self.config.get("theme", "classic_gold"))
+            t = native_overlay.get_theme(self.config.get("theme", "classic_white"))
             def _hex(rgba):
                 return f"#{rgba[0]:02x}{rgba[1]:02x}{rgba[2]:02x}"
             act = _hex(t["active"])
@@ -549,10 +565,27 @@ class AoE3AssistantApp:
         except Exception:
             pass
 
+    def schedule_force_enable_overlay(self) -> None:
+        try:
+            self.root.after(0, self.force_enable_overlay)
+        except Exception:
+            pass
+
+    def force_enable_overlay(self) -> None:
+        self.overlay_enabled = True
+        self.config["overlay_enabled"] = True
+        self.native_mgr.invalidate_cache()
+        self._sync_overlay()
+        diag_logger.record_event("ui", "Overlay force-enabled & refreshed (re-launch shortcut signal)")
+        if self.tray_icon:
+            try:
+                self.tray_icon.update_menu()
+            except Exception:
+                pass
+
     def toggle_overlay(self) -> None:
         self.overlay_enabled = not self.overlay_enabled
         self.config["overlay_enabled"] = self.overlay_enabled
-        diag_logger.save_config(self.config)
         self._sync_overlay()
         diag_logger.record_event("ui", f"In-game native overlay toggled -> {'ON' if self.overlay_enabled else 'OFF'}")
         if self.tray_icon:
@@ -625,6 +658,10 @@ class AoE3AssistantApp:
             # Update tray tooltip when changed
             if s.get("access_denied_admin"):
                 tip = f"{APP_NAME} v{self.version} — Run as Admin (Access Denied)"
+            elif not self.overlay_enabled:
+                tip = f"{APP_NAME} v{self.version} — HIDDEN (press F12 to show)"
+            elif st == "PLAYING" and self.native_mgr.is_fullscreen_suspected():
+                tip = f"{APP_NAME} v{self.version} — Enable Window Mode in AoE3 Graphics!"
             elif st == "PLAYING":
                 tip = f"{APP_NAME} v{self.version} — Playing ({s.get('civ','')}) [/{unit}] [{vis_tag}]"
             elif st == "PAUSED":
@@ -772,7 +809,7 @@ def run_self_test() -> int:
         "log_file": diag_logger.LOG_FILE_PATH,
         "log_file_exists": os.path.isfile(diag_logger.LOG_FILE_PATH),
         "config_file": diag_logger.CONFIG_FILE_PATH,
-        "theme": diag_logger.load_config().get("theme", "classic_gold"),
+        "theme": diag_logger.load_config().get("theme", "classic_white"),
         "available_themes": list(native_overlay.THEMES.keys()),
         "loaded_font": native_overlay.get_loaded_font_info(),
         "layout_samples_1080p": layout_samples,
@@ -822,7 +859,11 @@ def main() -> int:
     ctypes.set_last_error(0)
     h_mutex = k32.CreateMutexW(None, False, SINGLE_INSTANCE_MUTEX)
     if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
-        diag_logger.record_event("startup", "Another AoE3Assistant instance is already running; exiting duplicate.")
+        if "--background" not in sys.argv:
+            woke = native_overlay.notify_running_instance_reenable()
+            diag_logger.record_event("startup", f"Already running; signaled existing instance to re-enable overlay (ok={woke}).")
+        else:
+            diag_logger.record_event("startup", "Another AoE3Assistant instance is already running; exiting duplicate.")
         return 0
 
     diag_logger.log_startup_banner(APP_VERSION)

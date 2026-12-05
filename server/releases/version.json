@@ -1,8 +1,8 @@
 {
-  "version": "2.0.1",
-  "exe_version": "2.0.1",
+  "version": "2.0.2",
+  "exe_version": "2.0.2",
   "apk_version": "1.3.0",
-  "tag": "v2.0.1",
+  "tag": "v2.0.2",
   "repo": "DALI951/aoe3-assistant",
   "repo_url": "https://github.com/DALI951/aoe3-assistant",
   "version_json_url": "https://github.com/DALI951/aoe3-assistant/releases/latest/download/version.json",
@@ -13,6 +13,6 @@
   "local_exe_url": "/releases/AoE3Assistant.exe",
   "local_setup_url": "/releases/AoE3AssistantSetup.exe",
   "local_apk_url": "/releases/AoE3Assistant.apk",
-  "release_notes": "v2.0.1 - Authentic native AoE3 HUD theme: loads AoE3's own Formal436 BT font (TT1141M_.TTF) strictly in-memory from local FONTS/Fonts.bar with bold weight & uniform tabular digit spacing so every row aligns cleanly; antique parchment-gold & brass default palette sampled from AoE3's resource panel plus Theme switcher in system tray (AoE3 Classic Gold, AoE3 Classic Ivory, Muted DE Sage); crisp (+1,+1) fonts3.xml drop shadow (no soft glow); fixed baseline alignment dead-level with Food/Wood/Coin digits; matching mahogany/brass floating mini-bar.",
-  "published_at": "2026-12-05T09:00:00Z"
+  "release_notes": "v2.0.2 - Pure native white default theme (#FFFFFF) in AoE3's own Formal436 BT font inside parentheses (+X.X/s); fixes overlay staying hidden after restart/upgrade (always enables on launch, re-launching shortcut wakes/refreshes overlay, retries failed UpdateLayeredWindow uploads, re-asserts TOPMOST above DX9 windows, matches any AoE3-owned foreground window, full 64-bit Win32 HWND argtypes, rendered glyph check on Fonts.bar, detached installer relaunch with copy retries, hide-reason diagnostic logging, and 5-second Test Overlay Preview in system tray).",
+  "published_at": "2026-12-05T09:20:00Z"
 }

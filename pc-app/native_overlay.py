@@ -1,6 +1,6 @@
 """
 AoE3 Assistant — Native In-Game Resource Rate Overlay (Matched to AoE3 HUD Theme)
-(pc-app/native_overlay.py) - v2.0.1
+(pc-app/native_overlay.py) - v2.0.2
 
 Renders razor-sharp, anti-aliased, drop-shadowed income rate parentheses directly
 next to each AoE3 resource number inside the native bottom-left resource panel:
@@ -140,8 +140,22 @@ DIGIT_ADVANCE_AT_18: Dict[str, float] = {
     "-": 6.5,
 }
 
-# Native AoE3 HUD color themes (sampled from AoE3 mahogany panel #140B06 & antique brass frame #9C7542)
+# Native AoE3 HUD color themes (default: pure crisp white matching AoE3's own Food/Wood/Coin digits)
 THEMES: Dict[str, Dict[str, Any]] = {
+    "classic_white": {
+        "label": "AoE3 Classic White",
+        "active": (255, 255, 255, 255),       # #FFFFFF exact native HUD white matching 411/112/150
+        "export": (255, 255, 255, 255),       # #FFFFFF exact native HUD white for Export
+        "xp": (255, 255, 255, 255),           # #FFFFFF exact native HUD white matching pop counter
+        "zero": (214, 214, 214, 235),         # #D6D6D6 crisp soft white when +0/s
+        "paused": (228, 224, 216, 225),       # #E4E0D8 soft warm white when paused
+        "hover": (255, 246, 206, 255),        # #FFF6CE subtle highlight on mouse hover (clickable!)
+        "flash": (255, 238, 160, 255),        # brief warm-white flash on click toggle (/s <-> /m)
+        "hover_fill": (34, 21, 11, 115),      # subtle dark mahogany wash
+        "hover_border": (156, 117, 66, 185),  # #9C7542 sampled HUD brass trim
+        "badge_fill": (20, 11, 6, 234),
+        "badge_border": (156, 117, 66, 235),
+    },
     "classic_gold": {
         "label": "AoE3 Classic Gold",
         "active": (238, 220, 168, 255),       # #EEDCA8 warm antique parchment-gold
@@ -185,7 +199,7 @@ THEMES: Dict[str, Dict[str, Any]] = {
         "badge_border": (156, 117, 66, 235),
     },
 }
-DEFAULT_THEME = "classic_gold"
+DEFAULT_THEME = "classic_white"
 
 
 def get_theme(theme_name: Optional[str]) -> Dict[str, Any]:
@@ -289,9 +303,15 @@ def _extract_ttf_from_fonts_bar(bar_path: str, target_name: str = "TT1141M_.TTF"
             if ttf_bytes[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
                 return None
 
-            # Verify Pillow/FreeType accepts the in-memory font buffer
-            test_font = ImageFont.truetype(io.BytesIO(ttf_bytes), 16)
+            # Verify Pillow/FreeType opens the in-memory font AND renders visible glyphs for rates
+            test_font = ImageFont.truetype(io.BytesIO(ttf_bytes), 24)
             _ = test_font.getname()
+            probe = Image.new("L", (160, 40), 0)
+            pd = ImageDraw.Draw(probe)
+            pd.text((4, 4), "(+0123.5/sm)", font=test_font, fill=255)
+            lit = sum(1 for b in probe.tobytes() if b > 80)
+            if lit < 60:
+                return None
             return ttf_bytes
     except Exception:
         return None
@@ -1027,12 +1047,39 @@ _u32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
 _g32.CreateCompatibleDC.argtypes = [wintypes.HDC]
 _g32.CreateCompatibleDC.restype = wintypes.HDC
 _u32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+_u32.SetWindowPos.restype = wintypes.BOOL
+_u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_u32.ShowWindow.restype = wintypes.BOOL
+_u32.DestroyWindow.argtypes = [wintypes.HWND]
+_u32.DestroyWindow.restype = wintypes.BOOL
+_u32.GetForegroundWindow.argtypes = []
+_u32.GetForegroundWindow.restype = wintypes.HWND
+_u32.IsWindowVisible.argtypes = [wintypes.HWND]
+_u32.IsWindowVisible.restype = wintypes.BOOL
+_u32.IsIconic.argtypes = [wintypes.HWND]
+_u32.IsIconic.restype = wintypes.BOOL
+_u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+_u32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+_u32.GetClientRect.restype = wintypes.BOOL
+_u32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+_u32.ClientToScreen.restype = wintypes.BOOL
+_u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+_u32.GetWindowLongW.restype = ctypes.c_long
+_u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+_u32.FindWindowW.restype = wintypes.HWND
+_u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_u32.PostMessageW.restype = wintypes.BOOL
 _u32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
 _u32.LoadCursorW.restype = wintypes.HANDLE
 _u32.SetCursor.argtypes = [wintypes.HANDLE]
 _u32.TrackMouseEvent.argtypes = [ctypes.POINTER(TRACKMOUSEEVENT)]
 _k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 _k32.GetModuleHandleW.restype = wintypes.HMODULE
+_k32.GetLastError.argtypes = []
+_k32.GetLastError.restype = wintypes.DWORD
+
+WM_APP_REENABLE = 0x8000 + 42  # Posted when user double-clicks shortcut while already running
 
 
 def _pil_to_premultiplied_bgra(img: Image.Image) -> bytes:
@@ -1103,12 +1150,13 @@ def _upload_layered_bitmap(hwnd: int, img: Image.Image, screen_x: int, screen_y:
 
 def find_aoe3_window_info(target_pid: int) -> Optional[Dict[str, Any]]:
     """
-    Find the visible AoE3 main window belonging to `target_pid` and return its exact
-    client area in physical screen coordinates, foreground state, and minimized state.
+    Find the largest visible AoE3 main window belonging to `target_pid` and return its exact
+    client area in physical screen coordinates, foreground state (accepting any foreground
+    window owned by `target_pid`), and minimized state.
     """
     if not target_pid:
         return None
-    found_hwnd = [0]
+    best = [0, 0]  # [hwnd, client_area]
 
     def _cb(hwnd, _lp):
         if not _u32.IsWindowVisible(hwnd):
@@ -1118,14 +1166,16 @@ def find_aoe3_window_info(target_pid: int) -> Optional[Dict[str, Any]]:
         if pid.value == target_pid:
             rc = wintypes.RECT()
             _u32.GetClientRect(hwnd, ctypes.byref(rc))
-            if rc.right >= 320 and rc.bottom >= 240:
-                found_hwnd[0] = int(hwnd)
-                return False
+            w = int(rc.right - rc.left)
+            h = int(rc.bottom - rc.top)
+            if w >= 320 and h >= 240 and (w * h) > best[1]:
+                best[0] = int(hwnd)
+                best[1] = w * h
         return True
 
     enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
     _u32.EnumWindows(enum_proc(_cb), 0)
-    hwnd = found_hwnd[0]
+    hwnd = best[0]
     if not hwnd:
         return None
 
@@ -1133,7 +1183,11 @@ def find_aoe3_window_info(target_pid: int) -> Optional[Dict[str, Any]]:
     _u32.GetClientRect(hwnd, ctypes.byref(cc))
     pt = wintypes.POINT(0, 0)
     _u32.ClientToScreen(hwnd, ctypes.byref(pt))
-    fg = int(_u32.GetForegroundWindow())
+    fg_raw = _u32.GetForegroundWindow()
+    fg = int(fg_raw) if fg_raw else 0
+    fg_pid = wintypes.DWORD(0)
+    if fg:
+        _u32.GetWindowThreadProcessId(fg, ctypes.byref(fg_pid))
     iconic = bool(_u32.IsIconic(hwnd))
     style = int(_u32.GetWindowLongW(hwnd, -16))  # GWL_STYLE
     has_caption = bool(style & 0x00C00000)
@@ -1144,10 +1198,24 @@ def find_aoe3_window_info(target_pid: int) -> Optional[Dict[str, Any]]:
         "client_y": int(pt.y),
         "client_w": int(cc.right - cc.left),
         "client_h": int(cc.bottom - cc.top),
-        "is_foreground": (fg == hwnd),
+        "is_foreground": (fg == hwnd or int(fg_pid.value) == int(target_pid)),
+        "fg_hwnd": fg,
+        "fg_pid": int(fg_pid.value),
         "is_minimized": iconic,
         "has_caption": has_caption,
     }
+
+
+def notify_running_instance_reenable() -> bool:
+    """Wake an existing AoE3Assistant instance to force-enable and refresh its overlay."""
+    try:
+        hwnd = _u32.FindWindowW(NativeRateOverlayManager.CLASS_NAME, "AoE3Rate_food")
+        if hwnd:
+            _u32.PostMessageW(hwnd, WM_APP_REENABLE, 0, 0)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 class NativeRateOverlayManager:
@@ -1160,8 +1228,9 @@ class NativeRateOverlayManager:
     SLOTS = ("food", "wood", "coin", "export", "xp")
     CLASS_NAME = "AoE3NativeRateLabelWndClass_v2"
 
-    def __init__(self, on_toggle_unit: Callable[[], None]):
+    def __init__(self, on_toggle_unit: Callable[[], None], on_reenable: Optional[Callable[[], None]] = None):
         self.on_toggle_unit = on_toggle_unit
+        self.on_reenable = on_reenable
         self._lock = threading.Lock()
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -1176,12 +1245,31 @@ class NativeRateOverlayManager:
         self._render_cache: Dict[str, Tuple[Any, ...]] = {}
         self._hovered_slot: Optional[str] = None
         self._flash_until: float = 0.0
+        self._preview_until: float = 0.0
+        self._last_topmost_ts: float = 0.0
+        self._last_hide_reason: str = ""
+        self._last_ulw_err_ts: float = 0.0
+        self._fullscreen_suspected: bool = False
         self._wndproc_ref = None
         self._hand_cursor = _u32.LoadCursorW(None, ctypes.c_void_p(IDC_HAND))
 
         self._last_layout_diag: Dict[str, Any] = {}
         self._last_layout_log_key: Tuple[Any, ...] = ()
         self._warned_fullscreen = False
+
+    def trigger_test_preview(self, seconds: float = 5.0) -> None:
+        """Show sample native rate labels for `seconds` so the user can verify font/color/position anytime."""
+        with self._lock:
+            self._preview_until = time.time() + max(1.0, float(seconds))
+            self._render_cache.clear()
+        diag_logger.record_event("overlay", f"Triggered {seconds:.1f}s overlay test preview")
+
+    def invalidate_cache(self) -> None:
+        with self._lock:
+            self._render_cache.clear()
+
+    def is_fullscreen_suspected(self) -> bool:
+        return self._fullscreen_suspected
 
     def start(self) -> None:
         if self._running:
@@ -1231,6 +1319,15 @@ class NativeRateOverlayManager:
             except Exception as exc:
                 diag_logger.record_event("overlay", f"Toggle unit callback error: {exc}", level="WARNING")
             return 0
+        if msg == WM_APP_REENABLE:
+            self._render_cache.clear()
+            self._flash_until = time.time() + 0.25
+            if callable(self.on_reenable):
+                try:
+                    self.on_reenable()
+                except Exception:
+                    pass
+            return 0
         if msg == WM_DESTROY:
             return 0
         return _u32.DefWindowProcW(hwnd, msg, wp, lp)
@@ -1259,11 +1356,14 @@ class NativeRateOverlayManager:
         diag_logger.record_event("overlay", f"Created {len(self._hwnds)} Win32 native layered overlay windows")
         return bool(self._hwnds)
 
-    def _hide_all(self) -> None:
+    def _hide_all(self, reason: str = "") -> None:
         for slot, hwnd in self._hwnds.items():
             if self._visible.get(slot):
                 _u32.ShowWindow(hwnd, SW_HIDE)
                 self._visible[slot] = False
+        if reason and reason != self._last_hide_reason:
+            self._last_hide_reason = reason
+            diag_logger.record_event("overlay", f"Overlay hidden: {reason}")
 
     def _hide_slot(self, slot: str) -> None:
         hwnd = self._hwnds.get(slot)
@@ -1272,38 +1372,72 @@ class NativeRateOverlayManager:
             self._visible[slot] = False
 
     def _tick_render(self) -> None:
+        now = time.time()
         with self._lock:
             snap = dict(self._snapshot)
             cfg = dict(self._config)
             enabled = self._enabled
+            previewing = now < self._preview_until
 
-        if not enabled or not snap.get("in_match"):
-            self._hide_all()
-            return
+        if previewing:
+            # Render clear sample values over AoE3 window (if open) or primary screen bottom-left
+            pid = int(snap.get("pid") or 0)
+            win = find_aoe3_window_info(pid) if pid else None
+            if not win or win["is_minimized"] or win["client_w"] < 640 or win["client_h"] < 480:
+                sw = int(_u32.GetSystemMetrics(0)) or 1920
+                sh = int(_u32.GetSystemMetrics(1)) or 1080
+                win = {
+                    "hwnd": 0, "client_x": 0, "client_y": 0, "client_w": sw, "client_h": sh,
+                    "is_foreground": True, "is_minimized": False, "has_caption": True,
+                }
+            snap = dict(snap)
+            snap.setdefault("ui_minimized", True)
+            snap.setdefault("ui_show_villager_tasks", True)
+            snap.setdefault("civ_family", "eur")
+            snap["in_match"] = True
+            snap["is_paused"] = False
+            snap["food"], snap["wood"], snap["coin"], snap["export"] = 411.0, 112.0, 150.0, 0.0
+            snap["food_per_sec"], snap["wood_per_sec"], snap["coin_per_sec"], snap["export_per_sec"], snap["xp_per_sec"] = 3.5, 0.5, 0.0, 0.0, 1.9
+        else:
+            if not enabled:
+                self._hide_all("disabled_by_user (press F12 or enable in tray)")
+                return
+            if not snap.get("in_match"):
+                self._hide_all(f"not_in_match (state={snap.get('match_state', 'UNKNOWN')})")
+                return
 
-        pid = int(snap.get("pid") or 0)
-        win = find_aoe3_window_info(pid)
-        if not win or win["is_minimized"] or win["client_w"] < 640 or win["client_h"] < 480:
-            self._hide_all()
-            return
+            pid = int(snap.get("pid") or 0)
+            win = find_aoe3_window_info(pid)
+            if not win:
+                self._hide_all(f"window_not_found (pid={pid})")
+                return
+            if win["is_minimized"]:
+                self._hide_all(f"window_minimized (hwnd={win['hwnd']})")
+                return
+            if win["client_w"] < 640 or win["client_h"] < 480:
+                self._hide_all(f"window_too_small ({win['client_w']}x{win['client_h']})")
+                return
 
-        # Warn once in log if user has exclusive fullscreen enabled in AoE3 profile
-        if not snap.get("ui_windowed", True) and not win["has_caption"] and not self._warned_fullscreen:
-            self._warned_fullscreen = True
-            diag_logger.record_event(
-                "overlay",
-                "AoE3 appears to have optiongrfxwindowmode=false (exclusive fullscreen). "
-                "If native overlay labels aren't visible on top of DirectX 9 fullscreen, "
-                "enable 'Window Mode' in AoE3 Help & Tools -> Options -> Graphics Options.",
-                level="WARNING",
-            )
+            # Warn once in log if user has exclusive fullscreen enabled in AoE3 profile
+            self._fullscreen_suspected = (not snap.get("ui_windowed", True)) and (not win["has_caption"])
+            if self._fullscreen_suspected and not self._warned_fullscreen:
+                self._warned_fullscreen = True
+                diag_logger.record_event(
+                    "overlay",
+                    "AoE3 appears to have optiongrfxwindowmode=false (exclusive fullscreen). "
+                    "If native overlay labels aren't visible on top of DirectX 9 fullscreen, "
+                    "enable 'Window Mode' in AoE3 Help & Tools -> Options -> Graphics Options.",
+                    level="WARNING",
+                )
 
-        # Check foreground: allow AoE3 itself OR one of our own tiny overlay labels (during click)
-        fg = int(_u32.GetForegroundWindow())
-        if not win["is_foreground"] and fg not in self._hwnd_to_slot:
-            self._hide_all()
-            return
+            # Check foreground: allow ANY window belonging to AoE3's PID OR our own overlay label (during click)
+            fg_raw = _u32.GetForegroundWindow()
+            fg = int(fg_raw) if fg_raw else 0
+            if not win["is_foreground"] and fg not in self._hwnd_to_slot:
+                self._hide_all(f"not_foreground (aoe3_pid={pid} fg_pid={win.get('fg_pid', 0)})")
+                return
 
+        self._last_hide_reason = ""
         cw, ch = win["client_w"], win["client_h"]
         cx, cy = win["client_x"], win["client_y"]
 
@@ -1353,6 +1487,10 @@ class NativeRateOverlayManager:
         else:
             self._hide_slot("xp")
 
+        reassert_topmost = (now - self._last_topmost_ts) >= 1.2
+        if reassert_topmost:
+            self._last_topmost_ts = now
+
         for slot, lay in active_layouts.items():
             hwnd = self._hwnds.get(slot)
             if not hwnd:
@@ -1387,16 +1525,31 @@ class NativeRateOverlayManager:
                     color, overflow_badge=lay["overflow"], hovered=hovered,
                     compact_font=is_compact, theme_name=theme_name,
                 )
-                _upload_layered_bitmap(hwnd, bmp, sx, sy)
-                self._render_cache[slot] = cache_key
+                ok = _upload_layered_bitmap(hwnd, bmp, sx, sy)
+                if ok:
+                    self._render_cache[slot] = cache_key
+                elif now - self._last_ulw_err_ts >= 5.0:
+                    self._last_ulw_err_ts = now
+                    err = int(_k32.GetLastError())
+                    diag_logger.record_event(
+                        "overlay",
+                        f"UpdateLayeredWindow failed for slot={slot} size={lay['w']}x{lay['h']}@({sx},{sy}) winerr={err}",
+                        level="WARNING",
+                    )
 
             if not self._visible.get(slot):
                 _u32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
                 _u32.SetWindowPos(
-                    hwnd, HWND_TOPMOST, sx, sy, lay["w"], lay["h"],
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
                 )
                 self._visible[slot] = True
+            elif reassert_topmost:
+                # Re-assert TOPMOST periodically so DX9 windowed/borderless AoE3 never slips over our labels
+                _u32.SetWindowPos(
+                    hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                )
 
         # Store latest geometry for diagnostic report & log on resolution/layout change
         diag = {

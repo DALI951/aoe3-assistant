@@ -50,8 +50,9 @@ LOG_FILE_PATH = os.path.join(LOGS_DIR, "aoe3_assistant.log")
 CONFIG_FILE_PATH = os.path.join(APP_DATA_DIR, "config.json")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
+    "config_schema": 2,           # tracks default-theme migrations cleanly
     "rate_unit": "sec",           # "sec" (+12.4/s) or "min" (+744/m)
-    "theme": "classic_gold",      # "classic_gold" | "classic_ivory" | "de_sage"
+    "theme": "classic_white",     # "classic_white" | "classic_gold" | "classic_ivory" | "de_sage"
     "overlay_enabled": True,      # native in-game parentheses overlay on/off (F12)
     "show_xp_rate": True,         # tiny XP rate beside Home City green XP bar
     "show_floating_bar": False,   # optional classic draggable mini bar
@@ -327,19 +328,33 @@ def install_global_exception_hooks() -> None:
 def load_config() -> Dict[str, Any]:
     ensure_dirs()
     cfg = dict(DEFAULT_CONFIG)
+    raw_loaded: Optional[Dict[str, Any]] = None
     if os.path.isfile(CONFIG_FILE_PATH):
         try:
             with open(CONFIG_FILE_PATH, "r", encoding="utf-8") as f:
                 raw = json.load(f)
             if isinstance(raw, dict):
+                raw_loaded = raw
                 cfg.update(raw)
         except Exception as exc:
             record_event("config", f"Failed to load config.json, using defaults: {exc}", level="WARNING")
+    # Migrate v2.0.0/v2.0.1 configs cleanly to new crisp white native default & ensure visible
+    if raw_loaded is not None:
+        try:
+            schema_ver = int(raw_loaded.get("config_schema", 0) or 0)
+        except Exception:
+            schema_ver = 0
+        if schema_ver < 2:
+            cfg["theme"] = "classic_white"
+            cfg["overlay_enabled"] = True
+            cfg["config_schema"] = 2
+            save_config(cfg)
+
     # Sanitize
     if cfg.get("rate_unit") not in ("sec", "min"):
         cfg["rate_unit"] = "sec"
-    if cfg.get("theme") not in ("classic_gold", "classic_ivory", "de_sage"):
-        cfg["theme"] = "classic_gold"
+    if cfg.get("theme") not in ("classic_white", "classic_gold", "classic_ivory", "de_sage"):
+        cfg["theme"] = "classic_white"
     if cfg.get("ui_mode") not in ("auto", "min", "max"):
         cfg["ui_mode"] = "auto"
     if cfg.get("villager_tasks_mode") not in ("auto", "on", "off"):

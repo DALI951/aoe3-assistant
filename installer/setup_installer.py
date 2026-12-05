@@ -1,6 +1,6 @@
 """
 AoE3 Assistant Windows Setup Installer (installer/setup_installer.py)
-Version 2.0.1
+Version 2.0.2
 
 Compiled via PyInstaller into dist/AoE3AssistantSetup.exe.
 Features:
@@ -17,6 +17,7 @@ Features:
 """
 
 import argparse
+import ctypes
 import json
 import os
 import shutil
@@ -31,7 +32,7 @@ from typing import Any, Dict, Optional
 import winreg
 
 APP_NAME = "AoE3 Live Rates Overlay & Assistant"
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 PUBLISHER = "DALI951 (AoE3 Assistant)"
 EXE_FILENAME = "AoE3Assistant.exe"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -204,7 +205,31 @@ def perform_installation(
     _prog(45)
     dest_exe = os.path.join(install_dir, EXE_FILENAME)
     _log(f"Extracting {EXE_FILENAME} ({os.path.getsize(src_exe) // 1024} KB)...")
-    shutil.copy2(src_exe, dest_exe)
+    copy_err: Optional[Exception] = None
+    for attempt in range(8):
+        try:
+            shutil.copy2(src_exe, dest_exe)
+            copy_err = None
+            break
+        except Exception as exc:
+            copy_err = exc
+            time.sleep(0.4)
+            if attempt == 2:
+                try:
+                    subprocess.run(
+                        ["taskkill", "/F", "/IM", EXE_FILENAME],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                    )
+                except Exception:
+                    pass
+    if copy_err is not None:
+        return {
+            "status": "error",
+            "message": f"Could not replace {dest_exe} (close AoE3 Assistant from tray first): {copy_err}",
+        }
 
     src_ver = get_embedded_version_json()
     if src_ver and os.path.exists(src_ver):
@@ -245,16 +270,30 @@ def perform_installation(
         uninstall_bat = register_uninstaller(install_dir, dest_exe)
 
     _prog(95)
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("_MEIPASS") and k != "_PYI_APPLICATION_HOME_DIR"}
+    detach_flags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
     if launch_mode == "background":
         _log("Starting AoE3 Assistant background service...")
         try:
-            subprocess.Popen([dest_exe, "--background"], cwd=install_dir, close_fds=True)
+            subprocess.Popen(
+                [dest_exe, "--background"],
+                cwd=install_dir,
+                env=clean_env,
+                creationflags=detach_flags,
+                close_fds=True,
+            )
         except Exception:
             pass
     elif launch_mode == "foreground":
         _log("Launching AoE3 Assistant Overlay...")
         try:
-            subprocess.Popen([dest_exe], cwd=install_dir, close_fds=True)
+            subprocess.Popen(
+                [dest_exe],
+                cwd=install_dir,
+                env=clean_env,
+                creationflags=detach_flags,
+                close_fds=True,
+            )
         except Exception:
             pass
 
@@ -345,12 +384,12 @@ class StandardMultiPageWizardGUI:
             p0,
             text=(
                 "This will install the ultra-lightweight AoE3 Live Rates Overlay & Assistant on your PC.\n\n"
-                "Key Features in v1.1.0:\n"
-                "• Real-time Food/s, Wood/s, Coin/s, XP/s floating HUD (F12 or Ctrl+Shift+A)\n"
-                "• Freely draggable anywhere on screen over your game\n"
-                "• 100% Silent Mode (Zero audio or TTS interruptions)\n"
-                "• Automatic background service & Windows startup integration\n"
-                "• Accurate used card tracking (Cards Used: X / 44)\n\n"
+                f"Key Features in v{APP_VERSION}:\n"
+                "• Native white AoE3-font income rates in parentheses beside Food, Wood, Coin & XP\n"
+                "• Click any in-game rate label to switch /s ↔ /m without stealing focus\n"
+                "• Adapts automatically across 1–7 digits and all resolutions (zero overlap)\n"
+                "• Runs silently in the Windows System Tray (F12 to toggle, 0 voice/audio)\n"
+                "• Right-click tray icon for Theme picker, Test Overlay Preview & Diagnostic Logs\n\n"
                 "Click 'Next' to continue."
             ),
             bg=self.BG_DARK,
