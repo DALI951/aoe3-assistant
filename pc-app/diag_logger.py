@@ -63,6 +63,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "rate_window_sec": 4.0,       # in-game seconds window for GatherRateFilter
     "local_server_url": "http://127.0.0.1:8765",
     "remote_server_url": "",
+    # Standalone switchable AI Coach settings (API key stays in coach_secret.json, never here!)
+    "coach_enabled": True,        # master switch (F9 / tray) — False = 0% CPU, 0 captures
+    "coach_vision_enabled": True, # periodic Gemini screen watcher (separate low-end PC switch)
+    "coach_offline_tips": True,   # instant zero-CPU macro/mistake callouts
+    "coach_interval_sec": 8,      # screen capture interval: 6 | 8 | 12 | 20
+    "coach_pos_rx": 0.50,         # floating label horizontal anchor (0.05..0.95 of AoE3 width)
+    "coach_pos_ry": 0.055,        # floating label vertical anchor (0.015..0.92 of AoE3 height)
+    "coach_model_watch": "gemini-3.5-flash-lite",
+    "coach_model_ask": "gemini-4-hydrogen",
 }
 
 _logger_lock = threading.Lock()
@@ -369,6 +378,23 @@ def load_config() -> Dict[str, Any]:
         cfg["rate_window_sec"] = max(1.5, min(15.0, w))
     except Exception:
         cfg["rate_window_sec"] = 4.0
+    cfg["coach_enabled"] = bool(cfg.get("coach_enabled", True))
+    cfg["coach_vision_enabled"] = bool(cfg.get("coach_vision_enabled", True))
+    cfg["coach_offline_tips"] = bool(cfg.get("coach_offline_tips", True))
+    try:
+        iv = int(cfg.get("coach_interval_sec", 8))
+        cfg["coach_interval_sec"] = iv if iv in (6, 8, 12, 20) else 8
+    except Exception:
+        cfg["coach_interval_sec"] = 8
+    try:
+        cfg["coach_pos_rx"] = max(0.05, min(0.95, float(cfg.get("coach_pos_rx", 0.50))))
+        cfg["coach_pos_ry"] = max(0.015, min(0.92, float(cfg.get("coach_pos_ry", 0.055))))
+    except Exception:
+        cfg["coach_pos_rx"], cfg["coach_pos_ry"] = 0.50, 0.055
+    if not isinstance(cfg.get("coach_model_watch"), str) or not cfg["coach_model_watch"].strip():
+        cfg["coach_model_watch"] = "gemini-3.5-flash-lite"
+    if not isinstance(cfg.get("coach_model_ask"), str) or not cfg["coach_model_ask"].strip():
+        cfg["coach_model_ask"] = "gemini-4-hydrogen"
     return cfg
 
 

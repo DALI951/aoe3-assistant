@@ -46,10 +46,10 @@ CLOUDFLARED_CANDIDATES = [
 
 GITHUB_REPO = "DALI951/aoe3-assistant"
 DEFAULT_VERSION_MANIFEST = {
-    "version": "2.0.2",
-    "exe_version": "2.0.2",
+    "version": "2.1.0",
+    "exe_version": "2.1.0",
     "apk_version": "1.3.0",
-    "tag": "v2.0.2",
+    "tag": "v2.1.0",
     "repo": GITHUB_REPO,
     "repo_url": f"https://github.com/{GITHUB_REPO}",
     "version_json_url": f"https://github.com/{GITHUB_REPO}/releases/latest/download/version.json",
@@ -61,11 +61,12 @@ DEFAULT_VERSION_MANIFEST = {
     "local_setup_url": "/releases/AoE3AssistantSetup.exe",
     "local_apk_url": "/releases/AoE3Assistant.apk",
     "release_notes": (
-        "v2.0.2 - Pure native white default theme (#FFFFFF) in AoE3's own Formal436 BT font inside parentheses (+X.X/s); "
-        "overlay visibility & TOPMOST z-order hardening, glyph-validated Fonts.bar loader, detached installer relaunch, "
-        "detailed hide-reason diagnostic logging, and 5-second Test Overlay Preview in system tray."
+        "v2.1.0 - Standalone, switchable AI Live Coach & Screen Watcher (resource-rate overlay untouched!): "
+        "tiny floating draggable text label, F10 quick-ask popup (Gemini 4 Hydrogen, <=16 words, AoE3-only), "
+        "Gemini 3.5 Flash-Lite screen watcher (visible enemy units & upgrade tiers), offline macro blunder detection "
+        "& 60+ unit counter lookup, F9 instant ON/OFF switch (0% CPU when off)."
     ),
-    "published_at": "2026-12-05T09:20:00Z",
+    "published_at": "2026-12-05T11:35:00Z",
 }
 
 # Exact 44-card "Eco Instant Spam" deck from sp_St. Petersburg_homecity.xml (11 cards per Age I-IV)

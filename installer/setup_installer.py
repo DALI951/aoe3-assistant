@@ -1,6 +1,6 @@
 """
 AoE3 Assistant Windows Setup Installer (installer/setup_installer.py)
-Version 2.0.2
+Version 2.1.0
 
 Compiled via PyInstaller into dist/AoE3AssistantSetup.exe.
 Features:
@@ -32,7 +32,7 @@ from typing import Any, Dict, Optional
 import winreg
 
 APP_NAME = "AoE3 Live Rates Overlay & Assistant"
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.1.0"
 PUBLISHER = "DALI951 (AoE3 Assistant)"
 EXE_FILENAME = "AoE3Assistant.exe"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -386,10 +386,10 @@ class StandardMultiPageWizardGUI:
                 "This will install the ultra-lightweight AoE3 Live Rates Overlay & Assistant on your PC.\n\n"
                 f"Key Features in v{APP_VERSION}:\n"
                 "• Native white AoE3-font income rates in parentheses beside Food, Wood, Coin & XP\n"
-                "• Click any in-game rate label to switch /s ↔ /m without stealing focus\n"
-                "• Adapts automatically across 1–7 digits and all resolutions (zero overlap)\n"
-                "• Runs silently in the Windows System Tray (F12 to toggle, 0 voice/audio)\n"
-                "• Right-click tray icon for Theme picker, Test Overlay Preview & Diagnostic Logs\n\n"
+                "• Click any in-game rate label to switch /s ↔ /m without stealing focus (F12)\n"
+                "• NEW: Switchable AI Live Coach + Screen Watcher (F10 ask, F9 on/off for 0% CPU)\n"
+                "• Runs silently in the Windows System Tray (zero voice/audio, low-end PC friendly)\n"
+                "• Right-click tray icon for AI Coach key, Theme picker & Diagnostic Logs\n\n"
                 "Click 'Next' to continue."
             ),
             bg=self.BG_DARK,

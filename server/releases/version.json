@@ -1,8 +1,8 @@
 {
-  "version": "2.0.2",
-  "exe_version": "2.0.2",
+  "version": "2.1.0",
+  "exe_version": "2.1.0",
   "apk_version": "1.3.0",
-  "tag": "v2.0.2",
+  "tag": "v2.1.0",
   "repo": "DALI951/aoe3-assistant",
   "repo_url": "https://github.com/DALI951/aoe3-assistant",
   "version_json_url": "https://github.com/DALI951/aoe3-assistant/releases/latest/download/version.json",
@@ -13,6 +13,6 @@
   "local_exe_url": "/releases/AoE3Assistant.exe",
   "local_setup_url": "/releases/AoE3AssistantSetup.exe",
   "local_apk_url": "/releases/AoE3Assistant.apk",
-  "release_notes": "v2.0.2 - Pure native white default theme (#FFFFFF) in AoE3's own Formal436 BT font inside parentheses (+X.X/s); fixes overlay staying hidden after restart/upgrade (always enables on launch, re-launching shortcut wakes/refreshes overlay, retries failed UpdateLayeredWindow uploads, re-asserts TOPMOST above DX9 windows, matches any AoE3-owned foreground window, full 64-bit Win32 HWND argtypes, rendered glyph check on Fonts.bar, detached installer relaunch with copy retries, hide-reason diagnostic logging, and 5-second Test Overlay Preview in system tray).",
-  "published_at": "2026-12-05T09:20:00Z"
+  "release_notes": "v2.1.0 - Adds standalone, switchable AI Live Coach & Screen Watcher (zero changes to the native white resource-rate overlay or telemetry math!): tiny single-line floating label (draggable, right-click dismiss, auto-fades, completely hidden when idle); F10 quick-ask popup (answers strictly AoE3-only in <=16 words using Gemini 4 Hydrogen and returns focus straight back to AoE3); periodic Gemini 3.5 Flash-Lite screen watcher spotting visible enemy units & upgrade tiers (Veteran/Guard/Imperial), raids, idle villagers & missed crates; built-in zero-CPU offline macro/mistake alerts for all civs + typo-tolerant 60+ unit counter lookup (works even with no API key); F9 master ON/OFF switch (0% CPU when off) + separate Screen Watcher toggle & 6/8/12/20s speed selector for low-end PCs.",
+  "published_at": "2026-12-05T11:35:00Z"
 }

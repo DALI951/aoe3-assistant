@@ -1,6 +1,6 @@
 """
 AoE3 Assistant — System Tray Companion, Native AoE3-Themed Overlay & Optional Mini-Bar
-(pc-app/app_ui.py) - v2.0.2
+(pc-app/app_ui.py) - v2.1.0
 
 Features:
 - Silent Windows System Tray App (sits cleanly near NVIDIA / Lively in the taskbar corner;
@@ -58,7 +58,7 @@ def _enable_dpi_awareness() -> None:
 
 _enable_dpi_awareness()
 
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.1.0"
 APP_NAME = "AoE3 Assistant"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 REG_RUN_VALUE = "AoE3Assistant"
@@ -82,6 +82,15 @@ try:
     import updater
 except Exception:
     updater = None
+
+try:
+    import ai_coach
+    import coach_overlay
+    HAS_AI_COACH = True
+except Exception:
+    ai_coach = None
+    coach_overlay = None
+    HAS_AI_COACH = False
 
 try:
     import pystray
@@ -129,76 +138,109 @@ def set_windows_startup(enable: bool = True) -> bool:
 
 
 class GlobalHotkeyListener:
-    """Listens globally for F12 and Ctrl+Shift+A via low-overhead Win32 polling + RegisterHotKey."""
+    """Listens globally for F12/Ctrl+Shift+A (rates), F10/Ctrl+Shift+Q (ask coach), and F9 (toggle coach)."""
 
+    VK_F9 = 0x78
+    VK_F10 = 0x79
     VK_F12 = 0x7B
     VK_A = 0x41
+    VK_Q = 0x51
     VK_CONTROL = 0x11
     VK_SHIFT = 0x10
     MOD_CONTROL = 0x0002
     MOD_SHIFT = 0x0004
     WM_HOTKEY = 0x0312
 
-    def __init__(self, on_toggle_callback):
+    def __init__(self, on_toggle_callback, on_ask_coach_callback=None, on_toggle_coach_callback=None):
         self.on_toggle = on_toggle_callback
+        self.on_ask_coach = on_ask_coach_callback
+        self.on_toggle_coach = on_toggle_coach_callback
         self._running = True
-        self._last_trigger = 0.0
+        self._last_triggers: Dict[str, float] = {}
         self._thread = threading.Thread(target=self._poll_keys, daemon=True, name="AoE3HotkeyListener")
         self._thread.start()
 
     def stop(self) -> None:
         self._running = False
 
-    def _trigger(self) -> None:
+    def _fire(self, name: str, cb) -> None:
+        if not callable(cb):
+            return
         now = time.time()
-        if now - self._last_trigger > 0.35:
-            self._last_trigger = now
+        if now - self._last_triggers.get(name, 0.0) > 0.35:
+            self._last_triggers[name] = now
             try:
-                self.on_toggle()
+                cb()
             except Exception:
                 pass
 
     def _poll_keys(self) -> None:
         u32 = ctypes.windll.user32
-        reg_f12 = False
-        reg_csa = False
+        reg_f12 = reg_csa = reg_f10 = reg_csq = reg_f9 = False
         try:
             reg_f12 = bool(u32.RegisterHotKey(None, 1, 0, self.VK_F12))
             reg_csa = bool(u32.RegisterHotKey(None, 2, self.MOD_CONTROL | self.MOD_SHIFT, self.VK_A))
+            if self.on_ask_coach:
+                reg_f10 = bool(u32.RegisterHotKey(None, 3, 0, self.VK_F10))
+                reg_csq = bool(u32.RegisterHotKey(None, 4, self.MOD_CONTROL | self.MOD_SHIFT, self.VK_Q))
+            if self.on_toggle_coach:
+                reg_f9 = bool(u32.RegisterHotKey(None, 5, 0, self.VK_F9))
         except Exception:
             pass
 
         msg = wintypes.MSG()
-        f12_was_down = False
-        csa_was_down = False
+        prev_down = {"f12": False, "csa": False, "f10": False, "csq": False, "f9": False}
         try:
             while self._running:
                 while u32.PeekMessageW(ctypes.byref(msg), None, self.WM_HOTKEY, self.WM_HOTKEY, 1):
                     if msg.message == self.WM_HOTKEY:
-                        self._trigger()
+                        hid = int(msg.wParam)
+                        if hid in (1, 2):
+                            self._fire("rates", self.on_toggle)
+                        elif hid in (3, 4):
+                            self._fire("ask", self.on_ask_coach)
+                        elif hid == 5:
+                            self._fire("coach", self.on_toggle_coach)
+
+                c_down = bool(u32.GetAsyncKeyState(self.VK_CONTROL) & 0x8000)
+                s_down = bool(u32.GetAsyncKeyState(self.VK_SHIFT) & 0x8000)
 
                 if not reg_f12:
-                    down = bool(u32.GetAsyncKeyState(self.VK_F12) & 0x8000)
-                    if down and not f12_was_down:
-                        self._trigger()
-                    f12_was_down = down
+                    d = bool(u32.GetAsyncKeyState(self.VK_F12) & 0x8000)
+                    if d and not prev_down["f12"]:
+                        self._fire("rates", self.on_toggle)
+                    prev_down["f12"] = d
 
                 if not reg_csa:
-                    c_down = bool(u32.GetAsyncKeyState(self.VK_CONTROL) & 0x8000)
-                    s_down = bool(u32.GetAsyncKeyState(self.VK_SHIFT) & 0x8000)
-                    a_down = bool(u32.GetAsyncKeyState(self.VK_A) & 0x8000)
-                    combo = c_down and s_down and a_down
-                    if combo and not csa_was_down:
-                        self._trigger()
-                    csa_was_down = combo
+                    d = c_down and s_down and bool(u32.GetAsyncKeyState(self.VK_A) & 0x8000)
+                    if d and not prev_down["csa"]:
+                        self._fire("rates", self.on_toggle)
+                    prev_down["csa"] = d
+
+                if self.on_ask_coach and not reg_f10:
+                    d = bool(u32.GetAsyncKeyState(self.VK_F10) & 0x8000)
+                    if d and not prev_down["f10"]:
+                        self._fire("ask", self.on_ask_coach)
+                    prev_down["f10"] = d
+
+                if self.on_ask_coach and not reg_csq:
+                    d = c_down and s_down and bool(u32.GetAsyncKeyState(self.VK_Q) & 0x8000)
+                    if d and not prev_down["csq"]:
+                        self._fire("ask", self.on_ask_coach)
+                    prev_down["csq"] = d
+
+                if self.on_toggle_coach and not reg_f9:
+                    d = bool(u32.GetAsyncKeyState(self.VK_F9) & 0x8000)
+                    if d and not prev_down["f9"]:
+                        self._fire("coach", self.on_toggle_coach)
+                    prev_down["f9"] = d
 
                 time.sleep(0.06)
         finally:
             try:
-                if reg_f12:
-                    u32.UnregisterHotKey(None, 1)
-                if reg_csa:
-                    u32.UnregisterHotKey(None, 2)
+                for hid, ok in ((1, reg_f12), (2, reg_csa), (3, reg_f10), (4, reg_csq), (5, reg_f9)):
+                    if ok:
+                        u32.UnregisterHotKey(None, hid)
             except Exception:
                 pass
 
@@ -257,7 +299,7 @@ class AoE3AssistantApp:
         if not self.floating_visible:
             self.root.withdraw()
 
-        # Start native AoE3-style in-game layered overlay manager
+        # Start native AoE3-style in-game layered overlay manager (strictly isolated)
         self.native_mgr = native_overlay.NativeRateOverlayManager(
             on_toggle_unit=self.toggle_rate_unit,
             on_reenable=self.schedule_force_enable_overlay,
@@ -265,12 +307,46 @@ class AoE3AssistantApp:
         self.native_mgr.update_state(self.latest_snapshot, self.config, self.overlay_enabled)
         self.native_mgr.start()
 
+        # Start standalone, switchable AI Coach (guarded so rates overlay is never impacted)
+        self.coach_pill = None
+        self.coach_ctrl = None
+        self.quick_ask = None
+        if HAS_AI_COACH and ai_coach and coach_overlay:
+            try:
+                self.coach_pill = coach_overlay.CoachOverlayManager(
+                    find_window_fn=native_overlay.find_aoe3_window_info,
+                    on_position_saved=self._on_coach_pos_saved,
+                )
+                self.coach_pill.update_state(self.latest_snapshot, self.config)
+                self.coach_pill.start()
+
+                self.coach_ctrl = ai_coach.LiveCoachController(
+                    on_message=self._on_coach_message,
+                    find_window_fn=native_overlay.find_aoe3_window_info,
+                )
+                self.coach_ctrl.update_state(self.latest_snapshot, self.config)
+                self.coach_ctrl.start()
+
+                self.quick_ask = coach_overlay.QuickAskBar(
+                    self.root,
+                    on_submit=self._on_coach_question_submit,
+                )
+            except Exception as exc:
+                diag_logger.record_event("coach", f"AI Coach init skipped: {exc}", level="WARNING")
+                self.coach_pill = None
+                self.coach_ctrl = None
+                self.quick_ask = None
+
         # Start system tray icon (near NVIDIA / Lively)
         self.tray_icon = None
         self._init_tray_icon()
 
-        # Global Hotkey (F12 / Ctrl+Shift+A)
-        self.hotkeys = GlobalHotkeyListener(self.schedule_toggle_overlay)
+        # Global Hotkeys: F12/Ctrl+Shift+A (rates), F10/Ctrl+Shift+Q (ask coach), F9 (toggle coach)
+        self.hotkeys = GlobalHotkeyListener(
+            self.schedule_toggle_overlay,
+            on_ask_coach_callback=self.schedule_open_ask_coach if self.coach_ctrl else None,
+            on_toggle_coach_callback=self.schedule_toggle_coach if self.coach_ctrl else None,
+        )
 
         # Ensure local LAN/Web server is running if available in repo
         threading.Thread(target=self._ensure_local_server, daemon=True, name="AoE3ServerCheck").start()
@@ -435,6 +511,76 @@ class AoE3AssistantApp:
                 diag_logger.record_event("config", f"Overlay nudge -> ({self.config['nudge_x']}, {self.config['nudge_y']})")
             return _h
 
+        def _set_coach_interval(sec: int):
+            def _h(_icon, _item):
+                self.config["coach_interval_sec"] = sec
+                diag_logger.save_config(self.config)
+                self._sync_coach()
+                diag_logger.record_event("coach", f"Screen watch interval set to {sec}s")
+            return _h
+
+        def _reset_coach_pos(_icon, _item):
+            self.config["coach_pos_rx"] = 0.50
+            self.config["coach_pos_ry"] = 0.055
+            diag_logger.save_config(self.config)
+            self._sync_coach()
+            if self.coach_pill:
+                self.coach_pill.show_message("Coach position reset (drag to move, right-click hides)", kind="info", ttl_sec=4.0, force_screen=True)
+
+        coach_menu_items = []
+        if self.coach_ctrl and self.coach_pill:
+            coach_menu_items = [
+                pystray.MenuItem(
+                    "AI Coach",
+                    pystray.Menu(
+                        pystray.MenuItem(
+                            "Enable AI Coach (F9)",
+                            lambda _i, _it: self.schedule_toggle_coach(),
+                            checked=lambda _it: bool(self.config.get("coach_enabled", True)),
+                        ),
+                        pystray.MenuItem(
+                            "Ask Coach... (F10)",
+                            lambda _i, _it: self.schedule_open_ask_coach(),
+                        ),
+                        pystray.Menu.SEPARATOR,
+                        pystray.MenuItem(
+                            "Live Screen Watcher (Gemini Vision)",
+                            lambda _i, _it: self._toggle_coach_bool("coach_vision_enabled"),
+                            checked=lambda _it: bool(self.config.get("coach_vision_enabled", True)),
+                        ),
+                        pystray.MenuItem(
+                            "Instant Macro / Mistake Tips (Offline)",
+                            lambda _i, _it: self._toggle_coach_bool("coach_offline_tips"),
+                            checked=lambda _it: bool(self.config.get("coach_offline_tips", True)),
+                        ),
+                        pystray.MenuItem(
+                            "Watch Speed (Low-End PC)",
+                            pystray.Menu(
+                                pystray.MenuItem("Every 6s (Fast)", _set_coach_interval(6), checked=lambda _it: self.config.get("coach_interval_sec") == 6, radio=True),
+                                pystray.MenuItem("Every 8s (Balanced)", _set_coach_interval(8), checked=lambda _it: self.config.get("coach_interval_sec", 8) == 8, radio=True),
+                                pystray.MenuItem("Every 12s (Low CPU)", _set_coach_interval(12), checked=lambda _it: self.config.get("coach_interval_sec") == 12, radio=True),
+                                pystray.MenuItem("Every 20s (Ultra Light)", _set_coach_interval(20), checked=lambda _it: self.config.get("coach_interval_sec") == 20, radio=True),
+                            ),
+                        ),
+                        pystray.Menu.SEPARATOR,
+                        pystray.MenuItem(
+                            lambda _it: f"Set Gemini API Key... ({'Set' if self.coach_ctrl and self.coach_ctrl.has_api_key() else 'Not Set'})",
+                            lambda _i, _it: self.root.after(0, self._open_api_key_dialog),
+                        ),
+                        pystray.MenuItem(
+                            "Show Seen Enemy Units",
+                            lambda _i, _it: self._show_seen_enemies(),
+                        ),
+                        pystray.MenuItem(
+                            "Test Coach Label (5s)",
+                            lambda _i, _it: self.coach_pill.show_message("Halbs + Cav Archers. Upgrade Veteran. (drag me)", kind="answer", ttl_sec=5.0, force_screen=True),
+                        ),
+                        pystray.MenuItem("Reset Coach Position", _reset_coach_pos),
+                    ),
+                ),
+                pystray.Menu.SEPARATOR,
+            ]
+
         menu = pystray.Menu(
             pystray.MenuItem(
                 "Show / Hide In-Game Overlay (F12)",
@@ -442,6 +588,7 @@ class AoE3AssistantApp:
                 checked=lambda _it: self.overlay_enabled,
                 default=True,
             ),
+            *coach_menu_items,
             pystray.MenuItem(
                 "Rate Unit",
                 pystray.Menu(
@@ -612,10 +759,118 @@ class AoE3AssistantApp:
     def _sync_overlay(self) -> None:
         self.native_mgr.update_state(self.latest_snapshot, self.config, self.overlay_enabled)
 
+    # --- Standalone AI Coach Callbacks (isolated from resource overlay) ---
+    def _sync_coach(self) -> None:
+        if self.coach_ctrl:
+            self.coach_ctrl.update_state(self.latest_snapshot, self.config)
+        if self.coach_pill:
+            self.coach_pill.update_state(self.latest_snapshot, self.config)
+
+    def _on_coach_message(self, text: str, kind: str, ttl_sec: float) -> None:
+        if self.coach_pill:
+            self.coach_pill.show_message(text, kind=kind, ttl_sec=ttl_sec)
+
+    def _on_coach_pos_saved(self, rx: float, ry: float) -> None:
+        self.config["coach_pos_rx"] = round(float(rx), 4)
+        self.config["coach_pos_ry"] = round(float(ry), 4)
+        diag_logger.save_config(self.config)
+
+    def _toggle_coach_bool(self, key: str) -> None:
+        self.config[key] = not bool(self.config.get(key, True))
+        diag_logger.save_config(self.config)
+        self._sync_coach()
+        diag_logger.record_event("coach", f"{key} -> {self.config[key]}")
+        if self.tray_icon:
+            try:
+                self.tray_icon.update_menu()
+            except Exception:
+                pass
+
+    def schedule_toggle_coach(self) -> None:
+        try:
+            self.root.after(0, self.toggle_coach)
+        except Exception:
+            pass
+
+    def toggle_coach(self) -> None:
+        nxt = not bool(self.config.get("coach_enabled", True))
+        self.config["coach_enabled"] = nxt
+        diag_logger.save_config(self.config)
+        self._sync_coach()
+        diag_logger.record_event("coach", f"AI Coach toggled -> {'ON' if nxt else 'OFF'}")
+        if self.coach_pill:
+            if nxt:
+                self.coach_pill.show_message("Coach ON (F10 ask · F9 off)", kind="info", ttl_sec=2.8, force_screen=True)
+            else:
+                self.coach_pill.show_message("Coach OFF (0% CPU)", kind="info", ttl_sec=2.0, force_screen=True)
+        if self.tray_icon:
+            try:
+                self.tray_icon.update_menu()
+            except Exception:
+                pass
+
+    def schedule_open_ask_coach(self) -> None:
+        if not (self.quick_ask and self.coach_ctrl and self.coach_pill):
+            return
+        # Capture foreground HWND + AoE3 frame BEFORE our ask bar takes focus
+        prev_hwnd = int(ctypes.windll.user32.GetForegroundWindow() or 0)
+        def _prep():
+            use_scr = bool(self.config.get("coach_vision_enabled", True) and self.coach_ctrl.has_api_key())
+            jpg = self.coach_ctrl.capture_now_for_ask() if use_scr else None
+            try:
+                self.root.after(0, lambda: self._open_ask_ui(prev_hwnd, use_scr, jpg))
+            except Exception:
+                pass
+        threading.Thread(target=_prep, daemon=True, name="AoE3CoachPrepAsk").start()
+
+    def _open_ask_ui(self, prev_hwnd: int, use_scr: bool, jpg: Optional[bytes]) -> None:
+        if not (self.quick_ask and self.coach_ctrl and self.coach_pill):
+            return
+        cx, cy = self.coach_pill.get_anchor_point()
+        self.quick_ask.open(
+            anchor_cx=cx,
+            anchor_top_y=cy,
+            default_screen=use_scr,
+            has_api_key=self.coach_ctrl.has_api_key(),
+            pre_jpeg=jpg,
+            prev_hwnd=prev_hwnd,
+        )
+
+    def _on_coach_question_submit(self, question: str, include_screen: bool, pre_jpeg: Optional[bytes]) -> None:
+        if self.coach_ctrl:
+            self.coach_ctrl.ask_async(question, include_screen=include_screen, pre_captured_jpeg=pre_jpeg)
+
+    def _open_api_key_dialog(self) -> None:
+        if not (self.coach_ctrl and coach_overlay):
+            return
+        def _save(k: str) -> bool:
+            ok = self.coach_ctrl.set_api_key(k)
+            if self.tray_icon:
+                try:
+                    self.tray_icon.update_menu()
+                except Exception:
+                    pass
+            if self.coach_pill:
+                msg = "Gemini key saved — AI Coach ready!" if k else "Gemini key cleared (offline mode)."
+                self.coach_pill.show_message(msg, kind="info", ttl_sec=3.5, force_screen=True)
+            return ok
+        coach_overlay.open_api_key_dialog(
+            self.root,
+            current_key=self.coach_ctrl.get_api_key(),
+            on_save=_save,
+            on_test=self.coach_ctrl.client.test_key,
+        )
+
+    def _show_seen_enemies(self) -> None:
+        if self.coach_ctrl and self.coach_pill:
+            s = self.coach_ctrl.seen.summary_text()
+            self.coach_pill.show_message(f"Seen: {s}", kind="info", ttl_sec=6.0, force_screen=True)
+
     def _export_diag_log(self) -> None:
         extra = {
             "telemetry": self.reader.get_runtime_diagnostics(),
             "overlay": self.native_mgr.get_layout_diagnostics(),
+            "ai_coach": self.coach_ctrl.get_diagnostics() if self.coach_ctrl else {"available": False},
             "latest_snapshot_state": {
                 k: self.latest_snapshot.get(k)
                 for k in (
@@ -638,6 +893,10 @@ class AoE3AssistantApp:
                 snap["rate_unit"] = self.config.get("rate_unit", "sec")
                 self.latest_snapshot = snap
                 self.native_mgr.update_state(snap, self.config, self.overlay_enabled)
+                if self.coach_ctrl:
+                    self.coach_ctrl.update_state(snap, self.config)
+                if self.coach_pill:
+                    self.coach_pill.update_state(snap, self.config)
 
                 self._push_counter += 1
                 if self._push_counter % 2 == 0:
@@ -759,6 +1018,10 @@ class AoE3AssistantApp:
         self._running = False
         self.hotkeys.stop()
         self.native_mgr.stop()
+        if self.coach_ctrl:
+            self.coach_ctrl.stop()
+        if self.coach_pill:
+            self.coach_pill.stop()
         self.reader.close()
         if self.tray_icon:
             try:
@@ -801,7 +1064,12 @@ def run_self_test() -> int:
         "version": APP_VERSION,
         "mode": "system_tray_plus_native_de_overlay",
         "starts_hidden_in_tray": True,
-        "hotkeys": ["F12", "Ctrl+Shift+A"],
+        "hotkeys": ["F12", "Ctrl+Shift+A", "F10", "Ctrl+Shift+Q", "F9"],
+        "ai_coach_available": HAS_AI_COACH,
+        "ai_coach_models": {
+            "watch": ai_coach.DEFAULT_WATCH_MODEL,
+            "ask": ai_coach.DEFAULT_ASK_MODEL,
+        } if HAS_AI_COACH and ai_coach else None,
         "click_to_toggle_unit": True,
         "voice_removed": True,
         "tray_supported": HAS_PYSTRAY,

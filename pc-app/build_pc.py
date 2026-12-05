@@ -93,7 +93,7 @@ def build_portable_exe() -> str:
         args.extend(["--add-data", f"{version_json};."])
 
     # Include core modules in pc-app/
-    for mod_name in ("telemetry", "coach", "diag_logger", "native_overlay"):
+    for mod_name in ("telemetry", "coach", "diag_logger", "native_overlay", "ai_coach", "coach_overlay"):
         mod_file = os.path.join(PC_APP_DIR, f"{mod_name}.py")
         if os.path.exists(mod_file):
             print(f"[build_pc] Bundling {mod_name}.py into AoE3Assistant.exe")
