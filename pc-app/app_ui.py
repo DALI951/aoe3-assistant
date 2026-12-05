@@ -1,6 +1,6 @@
 """
 AoE3 Assistant — System Tray Companion, Native AoE3-Themed Overlay & Optional Mini-Bar
-(pc-app/app_ui.py) - v2.1.0
+(pc-app/app_ui.py) - v2.1.1
 
 Features:
 - Silent Windows System Tray App (sits cleanly near NVIDIA / Lively in the taskbar corner;
@@ -58,7 +58,7 @@ def _enable_dpi_awareness() -> None:
 
 _enable_dpi_awareness()
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 APP_NAME = "AoE3 Assistant"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 REG_RUN_VALUE = "AoE3Assistant"
@@ -572,6 +572,10 @@ class AoE3AssistantApp:
                             lambda _i, _it: self._show_seen_enemies(),
                         ),
                         pystray.MenuItem(
+                            lambda _it: self.coach_ctrl.get_photo_status_line() if self.coach_ctrl else "Photos Sent: 0",
+                            lambda _i, _it: self._show_photo_status(),
+                        ),
+                        pystray.MenuItem(
                             "Test Coach Label (5s)",
                             lambda _i, _it: self.coach_pill.show_message("Halbs + Cav Archers. Upgrade Veteran. (drag me)", kind="answer", ttl_sec=5.0, force_screen=True),
                         ),
@@ -583,9 +587,9 @@ class AoE3AssistantApp:
 
         menu = pystray.Menu(
             pystray.MenuItem(
-                "Show / Hide In-Game Overlay (F12)",
-                lambda _i, _it: self.schedule_toggle_overlay(),
-                checked=lambda _it: self.overlay_enabled,
+                "Resource Rates: Always ON (Refresh / F12)",
+                lambda _i, _it: self.schedule_force_enable_overlay(),
+                checked=lambda _it: True,
                 default=True,
             ),
             *coach_menu_items,
@@ -731,15 +735,8 @@ class AoE3AssistantApp:
                 pass
 
     def toggle_overlay(self) -> None:
-        self.overlay_enabled = not self.overlay_enabled
-        self.config["overlay_enabled"] = self.overlay_enabled
-        self._sync_overlay()
-        diag_logger.record_event("ui", f"In-game native overlay toggled -> {'ON' if self.overlay_enabled else 'OFF'}")
-        if self.tray_icon:
-            try:
-                self.tray_icon.update_menu()
-            except Exception:
-                pass
+        # Resource-rate overlay is locked ALWAYS ON during matches — F12 refreshes & raises it instead of hiding!
+        self.force_enable_overlay()
 
     def set_floating_bar_visible(self, visible: bool) -> None:
         self.floating_visible = bool(visible)
@@ -865,6 +862,10 @@ class AoE3AssistantApp:
         if self.coach_ctrl and self.coach_pill:
             s = self.coach_ctrl.seen.summary_text()
             self.coach_pill.show_message(f"Seen: {s}", kind="info", ttl_sec=6.0, force_screen=True)
+
+    def _show_photo_status(self) -> None:
+        if self.coach_ctrl and self.coach_pill:
+            self.coach_pill.show_message(self.coach_ctrl.get_photo_status_line(), kind="info", ttl_sec=6.0, force_screen=True)
 
     def _export_diag_log(self) -> None:
         extra = {
@@ -1065,6 +1066,7 @@ def run_self_test() -> int:
         "mode": "system_tray_plus_native_de_overlay",
         "starts_hidden_in_tray": True,
         "hotkeys": ["F12", "Ctrl+Shift+A", "F10", "Ctrl+Shift+Q", "F9"],
+        "always_visible_rates_overlay": True,
         "ai_coach_available": HAS_AI_COACH,
         "ai_coach_models": {
             "watch": ai_coach.DEFAULT_WATCH_MODEL,

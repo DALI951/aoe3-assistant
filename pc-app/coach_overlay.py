@@ -32,11 +32,11 @@ from PIL import Image, ImageDraw, ImageFont
 import diag_logger
 
 # ---------------------------------------------------------------------------
-# Win32 Constants & Typed Signatures (64-bit safe)
+# Win32 Constants & Typed Signatures (64-bit safe, private WinDLL instances!)
 # ---------------------------------------------------------------------------
-_u32 = ctypes.windll.user32
-_g32 = ctypes.windll.gdi32
-_k32 = ctypes.windll.kernel32
+_u32 = ctypes.WinDLL("user32")
+_g32 = ctypes.WinDLL("gdi32")
+_k32 = ctypes.WinDLL("kernel32")
 
 WS_POPUP = 0x80000000
 WS_EX_TOPMOST = 0x00000008

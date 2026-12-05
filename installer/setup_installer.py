@@ -1,6 +1,6 @@
 """
 AoE3 Assistant Windows Setup Installer (installer/setup_installer.py)
-Version 2.1.0
+Version 2.1.1
 
 Compiled via PyInstaller into dist/AoE3AssistantSetup.exe.
 Features:
@@ -32,7 +32,7 @@ from typing import Any, Dict, Optional
 import winreg
 
 APP_NAME = "AoE3 Live Rates Overlay & Assistant"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 PUBLISHER = "DALI951 (AoE3 Assistant)"
 EXE_FILENAME = "AoE3Assistant.exe"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"

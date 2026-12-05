@@ -53,18 +53,24 @@ DEFAULT_ASK_MODEL = "gemini-4-hydrogen"
 
 VALID_INTERVALS = (6, 8, 12, 20)
 
-# Strictly enforced system prompts — ultra-terse, AoE3-only, zero fluff
+# Strictly enforced system prompts — ultra-terse, AoE3-only, zero fluff, verified TAD/TWC counter rules
 WATCH_SYSTEM_PROMPT = (
     "You are an ultra-concise Age of Empires III: Complete Collection (2007/TAD/TWC) live coach.\n"
-    "You see the player's own screen and their live stats. NEVER invent hidden info.\n"
-    "Look for ONLY things the player may miss on screen:\n"
-    "1. Visible enemy units AND their upgrade level (Colonial/Veteran/Guard/Imperial/Disciplined/"
-    "Honored/Exalted/Elite/Champion — check selected unit info box at bottom if visible!).\n"
-    "2. Enemy raid / red dots attacking base on minimap or loose villagers idling.\n"
-    "3. Idle villager banner icon (top-left), uncollected crates under TC, unbuilt houses, "
-    "idle military sitting around, bad unit counter fight, or floating resources.\n"
-    "4. If an enemy upgrade tier exceeds the player's age/units, suggest the exact upgrade or counter.\n"
-    "Output format — EXACTLY two lines, NO markdown, NO bullets, NO extra words:\n"
+    "You see ONLY the player's own screen and their live stats. NEVER invent hidden info.\n"
+    "AoE3 counter rules (use these strictly — NEVER give wrong counters!):\n"
+    "- Heavy Inf (Musk/Jan/Ashigaru/Sepoy/Tomahawk/Pike/Halb/Dopp/Samurai/Rodelero) BEATS Heavy Cav & Coyote/Shock melee, LOSES BADLY to Light Inf (Skirms/Streltsy/Longbow/Yumi/Gurkha/Xbow/CKN) & Artillery.\n"
+    "- Light Inf (Skirm/Strelet/Cassador/Yumi/Gurkha/Longbow/Xbow/CKN/Jaeger) BEATS Heavy Inf & Light Cav (Dragoons/Cav Archers/Ruyters/Zamburaks/Howdahs/Keshiks/War Wagons/Eagle Runner Knights), LOSES BADLY to Heavy Cav & Artillery & Abus Guns.\n"
+    "- Heavy Cav (Hussar/Cossack/Uhlan/Cuirassier/Spahi/Naginata/Mahout/Iron Flail) BEATS Light Inf & Artillery & Abus Guns, LOSES BADLY to Heavy Inf (melee) & Light Cav.\n"
+    "- Lancers (Spanish/Garrochista) DESTROY ALL INFANTRY (even Pikes/Halbs/Musks) -> ONLY counter with Light Cav (Dragoons/Cav Archers).\n"
+    "- Abus Guns deal siege dmg (ignore ranged armor) -> beat BOTH Heavy Inf & Skirms -> counter with Heavy Cav.\n"
+    "- Rattan Shields (50% ranged resist) -> counter with Melee Heavy Cav or Melee Heavy Inf, NOT ranged skirms.\n"
+    "- Howdahs, War Wagons, Keshiks, Eagle Runner Knights are ANTI-CAV -> counter with Light Inf (Skirms/Streltsy), NOT cav or goons!\n"
+    "- Anti-inf Artillery (Falconet/Organ Gun/Bombard/Horse Art/Rocket/Flaming Arrow) -> split infantry (stagger) + Culverins or Heavy Cav flank.\n"
+    "Check the screen for:\n"
+    "1. WRONG FIGHTS: e.g. player fighting Skirms with Musks/Halbs, charging cav into Pikes/Musks, fighting Streltsy into Heavy Cav/Abus, fighting infantry into Lancers, or clumping under cannons -> immediately tell them to pull back & switch!\n"
+    "2. Visible enemy units AND upgrade level (Colonial/Veteran/Guard/Imperial/Disciplined/Honored/Exalted/Elite/Champion — check bottom selected-unit box if visible!). If enemy is higher tier, warn to match upgrade.\n"
+    "3. Enemy raid / red dots attacking base on minimap, idle villager banner (top-left), uncollected crates under TC, idle army, or floating resources.\n"
+    "Output EXACTLY two lines, NO markdown, NO bullets, NO extra words:\n"
     "SEEN: <comma list of visible enemy units with tier if shown, e.g. Veteran Cuirassier, Skirmisher — or NONE>\n"
     "TIP: <ONE urgent actionable callout, MAX 9 words — or NONE if nothing important right now>\n"
     "Stay silent (TIP: NONE) unless it truly helps right now. Never repeat a recent tip."
@@ -75,11 +81,14 @@ ASK_SYSTEM_PROMPT = (
     "Rules:\n"
     "1. ONLY answer Age of Empires III questions. For anything unrelated, reply exactly: AoE3 only.\n"
     "2. MAX 14 words. One plain line. No greetings, no markdown, no bullets, no long explanations.\n"
-    "3. Tailor counters & upgrades to the player's current civ, age, resources, screen, and seen enemies.\n"
-    "4. Name exact unit counters and upgrade tiers (Veteran/Guard/Imperial) when relevant.\n"
+    "3. Use accurate TAD/TWC counters: Heavy Inf>Heavy Cav; Light Inf>Heavy Inf+Light Cav (incl. Howdah/War Wagon/Keshik/Eagle Runner); "
+    "Heavy Cav>Light Inf+Artillery+Abus; Lancers beat ALL infantry (use Dragoons/CA only); Abus ignores skirm armor (use Heavy Cav); "
+    "Rattan Shields resist ranged (use melee cav/inf).\n"
+    "4. Tailor counters & upgrades to the player's current civ, age, resources, screen, and seen enemies.\n"
+    "5. Name exact right/wrong fight verdict + unit counters + upgrade tiers (Veteran/Guard/Imperial).\n"
     "Examples:\n"
-    "Q: what beat cruissars (civ Russia) -> Halbs + Cav Archers (or Musk melee). Upgrade Veteran Halbs.\n"
-    "Q: should i age up -> Yes, 820F banked. Click Colonial now.\n"
+    "Q: what beat cruissars (civ Russia) -> Cav Archers (kite) + Halbs. Upgrade Veteran anti-cav.\n"
+    "Q: musks vs skirms -> BAD fight! Pull Musks back. Send Hussars/Cossacks + Falconets.\n"
     "Q: write a poem -> AoE3 only."
 )
 
@@ -252,130 +261,319 @@ class SeenEnemyTracker:
 
 
 # ---------------------------------------------------------------------------
-# Instant Built-In AoE3 Counter & Quick Answer Engine (0 ms, works offline!)
+# Instant Built-In AoE3: Complete Collection Counter & Fight Evaluator (0 ms!)
 # ---------------------------------------------------------------------------
-# Format: canonical_unit -> (aliases, general_counter, russia_counter, upgrade_tip)
-_UNIT_COUNTERS: Dict[str, Tuple[Tuple[str, ...], str, str, str]] = {
+# Format: canonical_unit -> (aliases, unit_class, general_counter, russia_counter, upgrade_tip)
+_UNIT_COUNTERS: Dict[str, Tuple[Tuple[str, ...], str, str, str, str]] = {
     "cuirassier": (
         ("cuirassier", "cuirassiers", "cruissar", "cruissars", "curassier", "gendarme", "gendarmes", "french cav"),
-        "Dragoons + Halbs/Pikes (or Musk melee)",
-        "Halbs + Cav Archers (or Musk melee)",
-        "Upgrade Veteran/Guard anti-cav first.",
+        "heavy_cav",
+        "Dragoons (kite) + Halbs/Pikes",
+        "Cav Archers (kite) + Halbs (don't clump!)",
+        "Splash kills clumped inf — get Veteran/Guard anti-cav.",
+    ),
+    "spahi": (
+        ("spahi", "spahis"),
+        "heavy_cav",
+        "Mass Dragoons (kite) + Halbs",
+        "Cav Archers (kite) + Halbs",
+        "Huge HP + splash — never clump skirms/inf.",
     ),
     "hussar": (
-        ("hussar", "hussars", "husar", "cossack", "cossacks", "uhlan", "uhlans", "steppe", "steppe rider", "naginata", "kanya", "sowar"),
+        ("hussar", "hussars", "husar", "cossack", "cossacks", "uhlan", "uhlans", "steppe", "steppe rider",
+         "naginata", "naginata rider", "kanya", "kanya horseman", "sowar", "axe rider", "dog soldier",
+         "tashunke", "tashunke prowler", "stradiot", "elmetto"),
+        "heavy_cav",
         "Musketeers / Pikes / Dragoons",
         "Musketeers (melee vs charge) or Cav Archers",
-        "Keep ranged behind melee screen.",
+        "Don't leave skirms/streltsy unguarded.",
     ),
     "oprichnik": (
         ("oprichnik", "oprichniks", "oprich", "opris"),
+        "oprichnik",
         "Dragoons + Musketeers + Walls",
         "Cav Archers + Musketeers + Wall eco",
-        "Protect vills & factories immediately.",
+        "Weak in fights — guard vills & factories!",
     ),
     "lancer": (
-        ("lancer", "lancers", "garrochista", "spahi"),
+        ("lancer", "lancers", "garrochista", "garrochistas"),
+        "lancer_cav",
         "Dragoons / Ruyters (NOT infantry!)",
-        "Cav Archers (avoid Streltsy/Halbs)",
-        "Lancers crush all infantry — kite with goons.",
+        "Cav Archers ONLY (NO Streltsy/Halbs/Musks!)",
+        "Lancers destroy ALL infantry — never make pikes.",
     ),
     "dragoon": (
-        ("dragoon", "dragoons", "goon", "goons", "ruyter", "ruyters", "cav archer", "cavalry archer", "zamburak", "yabusame", "bow rider", "war wagon", "black rider", "rifle rider"),
+        ("dragoon", "dragoons", "goon", "goons", "ruyter", "ruyters", "cav archer", "cavalry archer",
+         "zamburak", "zamburaks", "yabusame", "bow rider", "bow riders", "war wagon", "war wagons",
+         "black rider", "black riders", "keshik", "keshiks", "musket rider"),
+        "light_cav",
         "Skirmishers / Crossbows / Archers",
-        "Mass Streltsy + Musketeers",
-        "Avoid fighting goons with heavy cav.",
+        "Mass Streltsy (kite with range)",
+        "NEVER fight goons with heavy cav!",
+    ),
+    "howdah": (
+        ("howdah", "howdahs"),
+        "light_cav",
+        "Skirmishers / Archers + Culverins",
+        "Mass Streltsy + Halbs/Culverins",
+        "Howdahs are anti-cav — NEVER use cav/goons!",
+    ),
+    "rifle rider": (
+        ("rifle rider", "rifle riders"),
+        "rifle_rider",
+        "Light Inf ONLY (Skirms / Archers / Xbows)",
+        "Mass Streltsy ONLY",
+        "Beats heavy inf, cav & artillery — use skirms!",
+    ),
+    "eagle runner": (
+        ("eagle runner", "eagle runner knight", "eagle knight", "eagle knights", "erk"),
+        "light_cav",
+        "Skirmishers / Crossbows / Archers",
+        "Mass Streltsy",
+        "Acts like Dragoon (anti-cav) — don't use cav!",
+    ),
+    "hackapell": (
+        ("hackapell", "hackapells"),
+        "heavy_cav",
+        "Dragoons + Musketeers",
+        "Cav Archers + Musketeers",
+        "High dmg vs cannons/skirms — focus with goons.",
     ),
     "musketeer": (
-        ("musketeer", "musketeers", "musk", "musks", "janissary", "janissaries", "jan", "jans", "ashigaru", "sepoy", "sepoys", "tomahawk", "tomahawks", "carolean"),
+        ("musketeer", "musketeers", "musk", "musks", "janissary", "janissaries", "jan", "jans",
+         "ashigaru", "ashigaru musketeer", "sepoy", "sepoys", "tomahawk", "tomahawks",
+         "highlander", "highlanders", "fusilier", "fusiliers", "carolean", "redcoat"),
+        "heavy_inf_ranged",
         "Skirmishers + Falconets",
         "Mass Streltsy + Falconets",
-        "Never charge heavy cav into mass musks.",
+        "WRONG to charge heavy cav into mass musks!",
     ),
     "skirmisher": (
-        ("skirmisher", "skirmishers", "skirm", "skirms", "cassador", "cassadores", "strelet", "streltsy", "strelets", "longbow", "longbowman", "yumi", "gurkha", "gurkhas", "chu ko nu", "ckn", "arquebusier", "forest prowler", "aenna", "wakina", "crossbow", "xbow"),
+        ("skirmisher", "skirmishers", "skirm", "skirms", "cassador", "cassadores", "strelet", "streltsy",
+         "strelets", "longbow", "longbowman", "longbowmen", "yumi", "gurkha", "gurkhas",
+         "chu ko nu", "ckn", "arquebusier", "arquebusiers", "forest prowler", "forest prowlers",
+         "aenna", "wakina", "wakina rifle", "crossbow", "crossbowman", "xbow", "xbows",
+         "jaeger", "jaegers", "macehualtin", "cetans", "cetan bow"),
+        "light_inf",
         "Heavy Cav (Hussars) + Falconets",
         "Cossacks + Falconets",
-        "Snare with cav, clear with artillery.",
+        "WRONG to fight skirms with Musks/Halbs/Goons!",
     ),
     "abus gun": (
         ("abus", "abus gun", "abus guns"),
-        "Hussars / Heavy Cav (ignore armor)",
-        "Cossacks (or Oprichniks flank)",
-        "Don't trade skirmishers into Abus.",
+        "abus_siege_inf",
+        "Heavy Cav (Hussars) — NOT Skirms!",
+        "Cossacks flank (NOT Streltsy!)",
+        "Siege dmg ignores skirm armor — dive with cav!",
+    ),
+    "rattan shield": (
+        ("rattan", "rattan shield", "rattan shields"),
+        "rattan_inf",
+        "Melee Heavy Cav or Melee Heavy Inf",
+        "Cossacks / Musketeers in melee (NOT Streltsy)",
+        "50% ranged resist — beat in melee!",
     ),
     "pikeman": (
-        ("pikeman", "pikemen", "pike", "pikes", "halberdier", "halberdiers", "halb", "halbs", "doppelsoldner", "dopp", "dopps", "samurai", "rodelero", "rodeleros", "rajput", "skull knight", "jaguar", "changdao", "landsknecht"),
-        "Skirmishers / Archers / Falconets",
+        ("pikeman", "pikemen", "pike", "pikes", "halberdier", "halberdiers", "halb", "halbs",
+         "rodelero", "rodeleros", "rajput", "rajputs", "changdao", "swiss pikeman", "swiss pike",
+         "puma", "puma spearman", "qiqiang"),
+        "heavy_inf_melee",
+        "Skirmishers / Archers + Falconets (kite)",
         "Mass Streltsy + Falconets (kite!)",
-        "Keep cavalry completely away.",
+        "NEVER send cavalry into melee anti-cav!",
+    ),
+    "samurai": (
+        ("doppelsoldner", "dopp", "dopps", "samurai", "skull knight", "skull knights",
+         "jaguar", "jaguar prowler", "ronin", "landsknecht", "landsknechts"),
+        "heavy_inf_melee",
+        "Skirmishers (kite!) + Falconets",
+        "Mass Streltsy (kite!) + Falconets",
+        "Destroys cav & melee inf — NEVER melee them!",
     ),
     "coyote runner": (
-        ("coyote", "coyotes", "coyote runner", "rattan", "rattan shield", "eagle", "eagle runner", "chimú"),
-        "Musketeers / Heavy Infantry / Cav",
-        "Musketeers + Cossacks (NOT Streltsy alone)",
-        "Shock infantry acts like light cav.",
+        ("coyote", "coyotes", "coyote runner", "coyote runners", "chimu"),
+        "shock_melee",
+        "Musketeers / Heavy Inf / Dragoons",
+        "Musketeers + Halbs (NOT Streltsy alone!)",
+        "Acts like Hussar — eats skirms & cannons.",
+    ),
+    "arrow knight": (
+        ("arrow knight", "arrow knights"),
+        "artillery_anti_art",
+        "Heavy Cav (Hussars) or Skirmishers",
+        "Cossacks or Streltsy",
+        "Snipes cannons/buildings — pull falcs back!",
     ),
     "mahout": (
-        ("mahout", "mahouts", "mahout lancer", "elephant", "elephants", "howdah", "flail elephant", "siege elephant"),
-        "Dragoons + Halbs/Pikes (or Culverins vs siege)",
-        "Cav Archers + Halbs (kite melee!)",
-        "Focus-fire one elephant at a time.",
+        ("mahout", "mahouts", "mahout lancer", "elephant", "elephants"),
+        "heavy_cav",
+        "Dragoons (kite) + Halbs/Pikes",
+        "Cav Archers (kite) + Halbs",
+        "Trample wrecks inf — focus-fire one at a time.",
+    ),
+    "flail elephant": (
+        ("flail elephant", "flail elephants"),
+        "heavy_cav",
+        "Dragoons + Musketeers / Halbs",
+        "Cav Archers + Musketeers",
+        "Keep cannons away from flails.",
+    ),
+    "siege elephant": (
+        ("siege elephant", "siege elephants"),
+        "artillery_anti_art",
+        "Heavy Cav / Dragoons / Halbs (NOT cannons!)",
+        "Cossacks / Cav Archers / Halbs",
+        "Anti-cannon & anti-building — flank with cav.",
     ),
     "falconet": (
-        ("falconet", "falconets", "falc", "falcs", "cannon", "cannons", "artillery", "organ gun", "leather cannon", "horse artillery", "heavy cannon", "great bombard", "bombard", "flaming arrow", "rocket", "rockets", "lil bombard"),
+        ("falconet", "falconets", "falc", "falcs", "cannon", "cannons", "artillery", "organ gun",
+         "leather cannon", "horse artillery", "heavy cannon", "great bombard", "bombard",
+         "flaming arrow", "flaming arrows", "rocket", "rockets", "lil bombard", "li'l bombard"),
+        "artillery_anti_inf",
         "Culverins + flanking Heavy Cav",
         "Culverins (Age 3) or Cossack flank",
-        "Split infantry into stagger formation!",
+        "Stagger formation! Don't clump infantry!",
     ),
     "culverin": (
         ("culverin", "culverins", "culv", "culvs"),
+        "artillery_anti_art",
         "Heavy Cav flank (weak vs units)",
         "Cossacks / Oprichniks dive",
-        "Pull your own cannons back first.",
+        "Pull your own artillery back first.",
     ),
     "mortar": (
         ("mortar", "mortars"),
+        "artillery_siege",
         "Culverins or Heavy Cav dive",
         "Cossacks dive or Culverins",
         "Only hits buildings/ships.",
     ),
     "grenadier": (
         ("grenadier", "grenadiers", "gren", "grens"),
+        "artillery_anti_inf",
         "Heavy Cav (Hussars) or Culverins",
         "Cossacks (or Cav Archers kite)",
-        "Avoid clumping infantry & buildings.",
+        "Spread out infantry & protect buildings.",
     ),
     "iron flail": (
-        ("iron flail", "meteor hammer", "meteor", "keshik"),
+        ("iron flail", "iron flails", "meteor hammer", "meteor", "meteor hammers"),
+        "heavy_cav",
         "Dragoons + Pikes/Musketeers",
         "Cav Archers + Musketeers",
-        "Mix Halbs if melee-heavy.",
+        "Anti-skirm/artillery heavy cav — use anti-cav.",
     ),
     "mameluke": (
-        ("mameluke", "mamelukes", "mams", "elmetto", "stradiot"),
-        "Mass Dragoons + Halbs",
-        "Cav Archers + Halbs",
-        "Huge HP — don't fight with skirms.",
+        ("mameluke", "mamelukes", "mams"),
+        "heavy_cav",
+        "Mass Dragoons (kite) + Halbs",
+        "Cav Archers (kite) + Halbs",
+        "Massive HP — never fight with skirms.",
     ),
     "ship": (
         ("frigate", "frigates", "monitor", "monitors", "galleon", "caravel", "ship", "ships", "navy", "warship"),
+        "ship",
         "Frigates > Caravels; Monitors > buildings",
         "Caravels + Frigates + Coastal Towers",
         "Send naval wood/warship cards if contesting.",
     ),
 }
 
+# Verified AoE3 rock-paper-scissors matrix: (my_class, enemy_class) -> "GOOD" | "BAD" | "EVEN"
+_MATCHUP_MATRIX: Dict[Tuple[str, str], str] = {
+    # Heavy Inf Ranged (Musketeers/Jans/Ashigaru/Sepoys)
+    ("heavy_inf_ranged", "heavy_cav"): "GOOD",
+    ("heavy_inf_ranged", "shock_melee"): "GOOD",
+    ("heavy_inf_ranged", "oprichnik"): "GOOD",
+    ("heavy_inf_ranged", "light_inf"): "BAD",
+    ("heavy_inf_ranged", "abus_siege_inf"): "BAD",
+    ("heavy_inf_ranged", "lancer_cav"): "BAD",
+    ("heavy_inf_ranged", "artillery_anti_inf"): "BAD",
+    ("heavy_inf_ranged", "rifle_rider"): "BAD",
+    # Heavy Inf Melee (Pikes/Halbs/Dopps/Samurai)
+    ("heavy_inf_melee", "heavy_cav"): "GOOD",
+    ("heavy_inf_melee", "shock_melee"): "GOOD",
+    ("heavy_inf_melee", "rattan_inf"): "GOOD",
+    ("heavy_inf_melee", "oprichnik"): "GOOD",
+    ("heavy_inf_melee", "light_inf"): "BAD",
+    ("heavy_inf_melee", "abus_siege_inf"): "BAD",
+    ("heavy_inf_melee", "lancer_cav"): "BAD",
+    ("heavy_inf_melee", "artillery_anti_inf"): "BAD",
+    ("heavy_inf_melee", "rifle_rider"): "BAD",
+    # Light Inf (Skirms/Streltsy/Longbows/Yumi/Gurkhas/Xbows)
+    ("light_inf", "heavy_inf_ranged"): "GOOD",
+    ("light_inf", "heavy_inf_melee"): "GOOD",
+    ("light_inf", "light_cav"): "GOOD",
+    ("light_inf", "rifle_rider"): "GOOD",
+    ("light_inf", "heavy_cav"): "BAD",
+    ("light_inf", "lancer_cav"): "BAD",
+    ("light_inf", "shock_melee"): "BAD",
+    ("light_inf", "abus_siege_inf"): "BAD",
+    ("light_inf", "rattan_inf"): "BAD",
+    ("light_inf", "artillery_anti_inf"): "BAD",
+    # Abus Guns
+    ("abus_siege_inf", "heavy_inf_ranged"): "GOOD",
+    ("abus_siege_inf", "heavy_inf_melee"): "GOOD",
+    ("abus_siege_inf", "light_inf"): "GOOD",
+    ("abus_siege_inf", "heavy_cav"): "BAD",
+    ("abus_siege_inf", "lancer_cav"): "BAD",
+    ("abus_siege_inf", "shock_melee"): "BAD",
+    # Rattan Shields
+    ("rattan_inf", "light_inf"): "GOOD",
+    ("rattan_inf", "heavy_cav"): "BAD",
+    ("rattan_inf", "heavy_inf_melee"): "BAD",
+    # Heavy Cav (Hussar/Cossack/Cuirassier/Uhlan/Mahout)
+    ("heavy_cav", "light_inf"): "GOOD",
+    ("heavy_cav", "abus_siege_inf"): "GOOD",
+    ("heavy_cav", "rattan_inf"): "GOOD",
+    ("heavy_cav", "artillery_anti_inf"): "GOOD",
+    ("heavy_cav", "artillery_anti_art"): "GOOD",
+    ("heavy_cav", "artillery_siege"): "GOOD",
+    ("heavy_cav", "heavy_inf_ranged"): "BAD",
+    ("heavy_cav", "heavy_inf_melee"): "BAD",
+    ("heavy_cav", "light_cav"): "BAD",
+    ("heavy_cav", "rifle_rider"): "BAD",
+    # Lancers (beat ALL infantry!)
+    ("lancer_cav", "heavy_inf_ranged"): "GOOD",
+    ("lancer_cav", "heavy_inf_melee"): "GOOD",
+    ("lancer_cav", "light_inf"): "GOOD",
+    ("lancer_cav", "abus_siege_inf"): "GOOD",
+    ("lancer_cav", "light_cav"): "BAD",
+    ("lancer_cav", "rifle_rider"): "BAD",
+    # Light Cav (Dragoons/Cav Archers/Ruyters/Howdahs/Keshiks/War Wagons/ERK)
+    ("light_cav", "heavy_cav"): "GOOD",
+    ("light_cav", "lancer_cav"): "GOOD",
+    ("light_cav", "oprichnik"): "GOOD",
+    ("light_cav", "light_inf"): "BAD",
+    ("light_cav", "artillery_anti_inf"): "BAD",
+    # Anti-infantry Artillery
+    ("artillery_anti_inf", "heavy_inf_ranged"): "GOOD",
+    ("artillery_anti_inf", "heavy_inf_melee"): "GOOD",
+    ("artillery_anti_inf", "light_inf"): "GOOD",
+    ("artillery_anti_inf", "heavy_cav"): "BAD",
+    ("artillery_anti_inf", "artillery_anti_art"): "BAD",
+    ("artillery_anti_inf", "rifle_rider"): "BAD",
+    # Culverins / Anti-artillery
+    ("artillery_anti_art", "artillery_anti_inf"): "GOOD",
+    ("artillery_anti_art", "artillery_siege"): "GOOD",
+    ("artillery_anti_art", "heavy_cav"): "BAD",
+    # Coyote / Melee Shock
+    ("shock_melee", "light_inf"): "GOOD",
+    ("shock_melee", "abus_siege_inf"): "GOOD",
+    ("shock_melee", "artillery_anti_inf"): "GOOD",
+    ("shock_melee", "heavy_inf_ranged"): "BAD",
+    ("shock_melee", "heavy_inf_melee"): "BAD",
+}
+
 # Build flat alias lookup table once
 _ALIAS_MAP: Dict[str, str] = {}
-for _canon, (_aliases, _gen, _rus, _tip) in _UNIT_COUNTERS.items():
+for _canon, (_aliases, _cls, _gen, _rus, _tip) in _UNIT_COUNTERS.items():
     for _al in _aliases:
         _ALIAS_MAP[_al.lower()] = _canon
 _ALL_ALIASES = list(_ALIAS_MAP.keys())
 
 
 class OfflineCounterLookup:
-    """Zero-latency offline AoE3 counter & live-state lookup (works with no API key)."""
+    """Zero-latency offline AoE3 counter, X-vs-Y matchup judge, & live-state lookup."""
 
     @staticmethod
     def _find_unit(query_l: str) -> Optional[str]:
@@ -387,7 +585,8 @@ class OfflineCounterLookup:
         tokens = re.findall(r"[a-z]+", query_l)
         stop = {"what", "beat", "beats", "counter", "counters", "kill", "kills", "stop", "stops",
                 "how", "to", "vs", "versus", "against", "best", "unit", "for", "the", "a", "an",
-                "my", "enemy", "with", "spam", "mass", "fight", "good", "strong", "weak", "is", "are"}
+                "my", "enemy", "with", "spam", "mass", "fight", "good", "strong", "weak", "is", "are",
+                "should", "into", "using", "use", "wrong", "right", "bad", "lose", "win"}
         cands = [t for t in tokens if len(t) >= 4 and t not in stop]
         for i in range(len(tokens) - 1):
             bg = f"{tokens[i]} {tokens[i+1]}"
@@ -403,6 +602,22 @@ class OfflineCounterLookup:
                     best_score = ratio
                     best_match = _ALIAS_MAP[matches[0]]
         return best_match
+
+    @classmethod
+    def evaluate_matchup(cls, my_unit: str, enemy_unit: str, is_russia: bool = False) -> Optional[str]:
+        if my_unit not in _UNIT_COUNTERS or enemy_unit not in _UNIT_COUNTERS:
+            return None
+        _, my_cls, _, _, _ = _UNIT_COUNTERS[my_unit]
+        _, en_cls, en_gen, en_rus, _ = _UNIT_COUNTERS[enemy_unit]
+        if my_cls == en_cls:
+            return sanitize_short_line(f"EVEN trade ({my_unit.title()} vs {enemy_unit.title()}) — match upgrades & micro!", max_words=15)
+        verdict = _MATCHUP_MATRIX.get((my_cls, en_cls))
+        best_counter = en_rus if is_russia else en_gen
+        if verdict == "GOOD":
+            return sanitize_short_line(f"GOOD fight! {my_unit.title()} beats {enemy_unit.title()}. Keep upgrading.", max_words=15)
+        if verdict == "BAD":
+            return sanitize_short_line(f"BAD fight! Pull {my_unit.title()} back. Use {best_counter}.", max_words=15)
+        return sanitize_short_line(f"Neutral trade. Better vs {enemy_unit.title()}: {best_counter}.", max_words=15)
 
     @classmethod
     def answer(
@@ -421,11 +636,19 @@ class OfflineCounterLookup:
         is_russia = "russia" in civ.lower()
         in_match = bool(snapshot.get("in_match", False))
 
+        # 0. Direct "my X vs enemy Y" / "X into Y" fight verdict!
+        m_vs = re.split(r"\b(?:vs\.?|versus|against|into)\b", ql, maxsplit=1)
+        if len(m_vs) == 2 and m_vs[0].strip() and m_vs[1].strip():
+            left_u = cls._find_unit(m_vs[0])
+            right_u = cls._find_unit(m_vs[1])
+            if left_u and right_u:
+                return cls.evaluate_matchup(left_u, right_u, is_russia=is_russia)
+
         # 1. Counter questions ("what beat cruissars", "counter falcs", "vs jans")
         counter_intent = any(w in ql for w in ("beat", "counter", "kill", "stop", "vs", "versus", "against", "fight", "spam"))
         unit = cls._find_unit(ql)
         if unit and (counter_intent or len(ql.split()) <= 3):
-            _, gen_c, rus_c, tip = _UNIT_COUNTERS[unit]
+            _, _cls, gen_c, rus_c, tip = _UNIT_COUNTERS[unit]
             core = rus_c if is_russia else gen_c
             return sanitize_short_line(f"{core}. {tip}", max_words=15)
 
@@ -655,9 +878,10 @@ class InstantMacroAnalyzer:
 
 # ---------------------------------------------------------------------------
 # Ultra-Lightweight Win32 Client-Area Screen Capturer + Change Gate
+# Private WinDLL instances prevent cross-module ctypes argtypes collisions!
 # ---------------------------------------------------------------------------
-_u32 = ctypes.windll.user32
-_g32 = ctypes.windll.gdi32
+_u32 = ctypes.WinDLL("user32")
+_g32 = ctypes.WinDLL("gdi32")
 SRCCOPY = 0x00CC0020
 PW_CLIENTONLY = 0x00000001
 PW_RENDERFULLCONTENT = 0x00000002
@@ -1064,10 +1288,15 @@ class LiveCoachController:
         self._prev_game_t: float = 0.0
         self._ask_busy: bool = False
 
-        # Lightweight runtime counters for diagnostics / tray status
+        # Lightweight runtime & photo-sent counters for diagnostics / tray status
         self.calls_watch: int = 0
         self.calls_ask: int = 0
+        self.photos_sent_ask: int = 0
+        self.photos_failed_capture: int = 0
         self.frames_skipped_static: int = 0
+        self.last_photo_ts: float = 0.0
+        self.last_photo_kb: float = 0.0
+        self.last_photo_status: str = "no API key set" if not self._api_key else "waiting for match"
         self.last_error: str = ""
 
     def get_api_key(self) -> str:
@@ -1083,6 +1312,7 @@ class LiveCoachController:
             self._quota_notified = False
             self._backoff_until = 0.0
             self._backoff_sec = 30.0
+            self.last_photo_status = "waiting for match" if cleaned else "no API key set"
         return ok
 
     def has_api_key(self) -> bool:
@@ -1210,10 +1440,15 @@ class LiveCoachController:
         jpeg, skipped = self.capturer.capture_if_changed(win, force=False)
         if skipped:
             self.frames_skipped_static += 1
+            if self.calls_watch == 0:
+                self.last_photo_status = "waiting for screen change"
             return
         if not jpeg:
+            self.photos_failed_capture += 1
+            self.last_photo_status = "capture failed (check Window Mode)"
             return
 
+        photo_kb = round(len(jpeg) / 1024.0, 1)
         stats_line = format_compact_stats(snap, self.seen)
         recent = "; ".join(list(self._recent_tips)[-3:]) or "none"
         prompt = f"Stats: {stats_line}\nRecent tips (do not repeat): {recent}"
@@ -1231,16 +1466,24 @@ class LiveCoachController:
                 timeout_sec=12.0,
             )
             self.calls_watch += 1
+            self.last_photo_ts = time.time()
+            self.last_photo_kb = photo_kb
+            self.last_photo_status = f"sent OK ({photo_kb:.0f} KB)"
             self._backoff_sec = 30.0
             self.last_error = ""
             seen_raw, tip = parse_watch_response(raw)
+            diag_logger.record_event(
+                "coach",
+                f"Vision photo #{self.calls_watch} sent ({photo_kb:.1f} KB, skipped={self.frames_skipped_static}) "
+                f"-> SEEN={seen_raw or 'NONE'} | TIP={tip or 'NONE'}",
+            )
             gt = float(snap.get("game_time_sec", 0.0) or 0.0)
             new_upgrades = self.seen.record_line(seen_raw, gt)
             if new_upgrades:
                 diag_logger.record_event("coach", f"Visible enemy spotted: {', '.join(new_upgrades)}")
             if tip and not self._is_duplicate_tip(tip):
                 self._record_tip(tip)
-                kind = "urgent" if any(w in tip.lower() for w in ("raid", "attack", "housed", "cannon", "flank", "guard", "imperial")) else "tip"
+                kind = "urgent" if any(w in tip.lower() for w in ("raid", "attack", "housed", "cannon", "flank", "guard", "imperial", "bad fight", "pull")) else "tip"
                 self._emit(tip, kind=kind, ttl_sec=7.5)
             elif new_upgrades:
                 # Surface brand-new high-tier upgrade sighting briefly even if model gave TIP: NONE
@@ -1250,6 +1493,7 @@ class LiveCoachController:
                     self._emit(up_txt, kind="warn", ttl_sec=7.0)
         except GeminiAPIError as ge:
             self.last_error = ge.message[:140]
+            self.last_photo_status = f"error (HTTP {ge.status_code})" if ge.status_code > 0 else "network error"
             diag_logger.record_event("coach", f"Vision tick error: {self.last_error}", level="WARNING")
             if ge.status_code in (401, 403):
                 self._backoff_until = time.time() + 600.0
@@ -1336,6 +1580,12 @@ class LiveCoachController:
                 timeout_sec=14.0,
             )
             self.calls_ask += 1
+            if jpeg:
+                self.photos_sent_ask += 1
+                self.last_photo_ts = time.time()
+                self.last_photo_kb = round(len(jpeg) / 1024.0, 1)
+                self.last_photo_status = f"ask photo OK ({self.last_photo_kb:.0f} KB)"
+                diag_logger.record_event("coach", f"Ask photo #{self.photos_sent_ask} sent ({self.last_photo_kb:.1f} KB) Q='{question[:40]}'")
             self.last_error = ""
             ans = sanitize_short_line(reply, max_words=16, max_chars=108)
             if ans:
@@ -1358,18 +1608,43 @@ class LiveCoachController:
         finally:
             self._ask_busy = False
 
+    def get_photo_status_line(self) -> str:
+        """Compact user-facing proof of whether screenshots are being sent to Gemini."""
+        total = self.calls_watch + self.photos_sent_ask
+        with self._lock:
+            has_key = bool(self._api_key)
+            enabled = bool(self._config.get("coach_enabled", True))
+            vis_on = bool(self._config.get("coach_vision_enabled", True))
+        if not has_key:
+            return f"Photos Sent: {total} (no API key set)"
+        if not enabled:
+            return f"Photos Sent: {total} (coach OFF)"
+        if not vis_on:
+            return f"Photos Sent: {total} (vision OFF)"
+        if self.last_photo_ts > 0:
+            ago = max(0, int(time.time() - self.last_photo_ts))
+            return f"Photos Sent: {total} ({self.last_photo_kb:.0f}KB, {ago}s ago · {self.frames_skipped_static} skipped)"
+        return f"Photos Sent: 0 ({self.last_photo_status})"
+
     def get_diagnostics(self) -> Dict[str, Any]:
         with self._lock:
             cfg = dict(self._config)
             key_set = bool(self._api_key)
+        ago = round(time.time() - self.last_photo_ts, 1) if self.last_photo_ts > 0 else None
         return {
             "coach_enabled": bool(cfg.get("coach_enabled", True)),
             "coach_vision_enabled": bool(cfg.get("coach_vision_enabled", True)),
             "coach_interval_sec": int(cfg.get("coach_interval_sec", 8) or 8),
             "api_key_configured": key_set,
-            "calls_watch": self.calls_watch,
-            "calls_ask": self.calls_ask,
+            "photos_sent_total": self.calls_watch + self.photos_sent_ask,
+            "photos_sent_watch": self.calls_watch,
+            "photos_sent_ask": self.photos_sent_ask,
+            "photos_failed_capture": self.photos_failed_capture,
             "frames_skipped_static": self.frames_skipped_static,
+            "last_photo_kb": self.last_photo_kb,
+            "last_photo_ago_sec": ago,
+            "last_photo_status": self.last_photo_status,
+            "calls_ask_total": self.calls_ask,
             "seen_enemies": self.seen.summary_text(),
             "last_error": self.last_error,
         }

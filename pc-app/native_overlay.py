@@ -911,10 +911,11 @@ def get_panel_rects_1024(
 
 # ---------------------------------------------------------------------------
 # Pure Win32 `UpdateLayeredWindow` Non-Activating Transparent Overlay Engine
+# Private WinDLL instances prevent cross-module ctypes argtypes collisions!
 # ---------------------------------------------------------------------------
-_u32 = ctypes.windll.user32
-_g32 = ctypes.windll.gdi32
-_k32 = ctypes.windll.kernel32
+_u32 = ctypes.WinDLL("user32")
+_g32 = ctypes.WinDLL("gdi32")
+_k32 = ctypes.WinDLL("kernel32")
 
 WS_POPUP = 0x80000000
 WS_EX_TOPMOST = 0x00000008
@@ -1281,11 +1282,12 @@ class NativeRateOverlayManager:
     def stop(self) -> None:
         self._running = False
 
-    def update_state(self, snapshot: Dict[str, Any], config: Dict[str, Any], enabled: bool) -> None:
+    def update_state(self, snapshot: Dict[str, Any], config: Dict[str, Any], enabled: bool = True) -> None:
         with self._lock:
             self._snapshot = dict(snapshot) if snapshot else {}
             self._config = dict(config) if config else dict(diag_logger.DEFAULT_CONFIG)
-            self._enabled = bool(enabled)
+            # Resource rates are locked ALWAYS ON during an active match (never removable by hotkey/config)
+            self._enabled = True
 
     def get_layout_diagnostics(self) -> Dict[str, Any]:
         with self._lock:
@@ -1399,9 +1401,6 @@ class NativeRateOverlayManager:
             snap["food"], snap["wood"], snap["coin"], snap["export"] = 411.0, 112.0, 150.0, 0.0
             snap["food_per_sec"], snap["wood_per_sec"], snap["coin_per_sec"], snap["export_per_sec"], snap["xp_per_sec"] = 3.5, 0.5, 0.0, 0.0, 1.9
         else:
-            if not enabled:
-                self._hide_all("disabled_by_user (press F12 or enable in tray)")
-                return
             if not snap.get("in_match"):
                 self._hide_all(f"not_in_match (state={snap.get('match_state', 'UNKNOWN')})")
                 return
